@@ -17,8 +17,8 @@ LDS has one persistence contract for every provider. The interface is `RxJsonPer
 `linked-data-store-persistence-provider-api`. The interface says which calls there are. The suite says what they
 answer.
 
-The suite is one abstract class, `PersistenceIntegrationTest`, with 38 tests. Each provider module has one class
-that extends it and gives it a running provider. The same 38 tests then run against the memory provider, against
+The suite is one abstract class, `PersistenceIntegrationTest`, with 42 tests. Each provider module has one class
+that extends it and gives it a running provider. The same 42 tests then run against the memory provider, against
 PostgreSQL and against Neo4j. A difference between providers that a test of the suite can see is a fault in a
 provider.
 
@@ -32,7 +32,7 @@ module with test scope and gets the classes from its jar.
 
 | Class | What it is responsible for |
 |---|---|
-| `PersistenceIntegrationTest` | The 38 tests, the specification they use (`buildSpecification`), and the helpers that make documents (`createPerson`, `createAddress`, `toDocument`). |
+| `PersistenceIntegrationTest` | The 42 tests, the specification they use (`buildSpecification`), and the helpers that make documents (`createPerson`, `createAddress`, `toDocument`). |
 | `SpecificationBuilder` | Static methods that build a `Specification` in a few lines: `stringNode`, `numericNode`, `booleanNode`, `objectNode`, `arrayNode`, `refNode` (a link), `arrayRefNode` (an array of links) and `createSpecificationAndRoot`. |
 | `TestSpecificationElement` | The `SpecificationElement` those methods build: a name, a kind (`ROOT`, `MANAGED`, `EMBEDDED`, `REF`), the JSON types, the entity types a link may point at, the properties, and the items of an array. |
 
@@ -87,9 +87,9 @@ The three modules do it in three ways:
 | Namespace | `lds-provider-memory-integration-test` | `lds-provider-postgres-integration-test` | `lds-provider-neo4j-integration-test` |
 | Engine | None. The store is in the JVM of the test. | A container of `postgres:18-alpine`, started by the helper `Postgres18`. | A container of `neo4j:2026.10-community`, started by the helper `Neo4j2026`. |
 | Initializer | `MemoryInitializer` | `PostgresDbInitializer` | `Neo4jInitializer` |
-| Configuration | `persistence.fragment.capacity` = `1024`, `persistence.mem.transaction.cancel-on-close` = `true` | `Postgres18.configuration()`: the five `postgres.driver.` keys of the container (database, user and password are `lds`) | `Neo4j2026.configuration()`: `neo4j.driver.url`, `neo4j.driver.username` (`neo4j`), `neo4j.driver.password` (`lds-development`), `neo4j.cypher.show` = `false` |
+| Configuration | `persistence.fragment.capacity` = `1024` | `Postgres18.configuration()`: the five `postgres.driver.` keys of the container (database, user and password are `lds`) | `Neo4j2026.configuration()`: `neo4j.driver.url`, `neo4j.driver.username` (`neo4j`), `neo4j.driver.password` (`lds-development`), `neo4j.cypher.show` = `false` |
 | What the suite calls | `RxJsonPersistenceBridge` over `MemoryRxPersistence` | `RxJsonPersistenceBridge` over `PostgresPersistence` | `Neo4jPersistence`, which implements `RxJsonPersistence` itself |
-| When a transaction of a test is closed | It is cancelled. What the test wrote is gone. | It is committed. What the test wrote stays. | It is committed. What the test wrote stays. |
+| When a transaction of a test is closed | It is committed. What the test wrote stays. | It is committed. What the test wrote stays. | It is committed. What the test wrote stays. |
 
 Three things follow from the table:
 
@@ -99,9 +99,9 @@ Three things follow from the table:
   so the long text of `thatBigValueWorks` is stored as many fragments. The bridge of the PostgreSQL provider
   does not cut a text: `PostgresDbInitializer` gives it `Integer.MAX_VALUE` as the size.
 - A helper starts one container on first use, and every test class of its module that needs the engine uses that
-  one (`ResultSetPublisherSignalsTest` and `Neo4jDocumentWriterTest` need none). Testcontainers stops it when the
-  JVM ends. So the suite shares its PostgreSQL or Neo4j with the other tests of the module, and is kept apart from
-  them by its namespace.
+  one (`ResultSetPublisherSignalsTest`, `PostgresPortTest` and `Neo4jDocumentWriterTest` need none).
+  Testcontainers stops it when the JVM ends. So the suite shares its PostgreSQL or Neo4j with the other tests of
+  the module, and is kept apart from them by its namespace.
 
 All three subclasses give the initializer the entity types `Person`, `Address` and `FunkyLongAddress`. The Neo4j
 provider creates its constraints and indexes for these. The memory and PostgreSQL providers do not use the set.
@@ -117,7 +117,7 @@ A test goes through these steps:
 
 1. TestNG makes one object of the subclass. The constructor of the suite keeps the namespace and builds the
    specification.
-2. The `@BeforeClass` method of the subclass starts the provider and sets `persistence`. All 38 tests use it.
+2. The `@BeforeClass` method of the subclass starts the provider and sets `persistence`. All 42 tests use it.
 3. A test opens one transaction: `try (Transaction tx = persistence.createTransaction(false))`. Everything the
    test does is inside it.
 4. Most tests first remove what they are about to write, with `deleteAllDocumentVersions` for a document or
@@ -127,12 +127,11 @@ A test goes through these steps:
 6. The test reads through the interface and compares. Each call returns a type of RxJava 3 (`Completable`,
    `Maybe`, `Single`, or `Flowable`, a [reactive stream](../glossary.md#reactive-stream)), and the test waits for
    it with `blockingAwait`, `blockingGet`, `blockingIterable` or `blockingForEach`.
-7. The transaction is closed at the end of the `try`. What that does depends on the provider (see the table
-   above).
+7. The transaction is closed at the end of the `try`, which commits it on every provider (see the table above).
 
-The suite never calls `commit` or `cancel`. On PostgreSQL and Neo4j what a test wrote is committed because
-`Transaction.close` commits. That also holds for a test that fails: the `try` closes the transaction, and what
-the test wrote before it failed stays in the store.
+The suite never calls `commit` or `cancel`. What a test wrote is committed because `Transaction.close` commits.
+That also holds for a test that fails: the `try` closes the transaction, and what the test wrote before it failed
+stays in the store.
 
 The suite compares in five ways. Know which one a test uses before you change what a provider gives back:
 
@@ -214,6 +213,9 @@ versions.
   versions only, and `testReadDocumentVersions` takes them in any order.
 - The key of a version that is read has the time that was written, in the zone `Etc/UTC`:
   `thatBasicTimeBasedVersioningWorks` compares the keys.
+- A version is kept to the microsecond: two versions three microseconds apart, in one millisecond, are two
+  versions, each read back with its own time, and a read between them gives the first:
+  `thatVersionsAMicrosecondApartAreEachKept`.
 
 ### Deleting
 
@@ -223,7 +225,7 @@ There are four ways to take something away, and they are different things:
 |---|---|
 | `deleteDocument` (one version) | The version is gone. The version before it is then valid until the version after it, as if the deleted version was never written. If the last version is deleted, the one before it is valid from then on. If the first version is deleted, there is no document before the next one. `thatAVersionThatIsDeletedLeavesTheVersionBeforeItValid`. |
 | `deleteAllDocumentVersions` | No version of the document is left: `thatDeleteAllVersionsWorks`. The call completes when the document is not there; many tests start with such a call. |
-| `deleteAllEntities` | No document of the entity type is left. Documents of other entity types stay, also those that link to the deleted ones: `thatDeleteAllWithIncomingRefWorks`. |
+| `deleteAllEntities` | No document of the entity type is left. Documents of other entity types stay, also those that link to the deleted ones: `thatDeleteAllWithIncomingRefWorks`. Every version of every document is gone and none is found by a value, also of an entity type that the specification does not have, and nothing of another entity type is touched: `thatAllDocumentsOfAnEntityAreDeletedAlsoOfAnEntityTheSpecificationDoesNotHave`. |
 | `markDocumentDeleted` | See the next section. |
 
 ### A document marked as deleted
@@ -235,8 +237,10 @@ of the document.
   the document is not in the list of `readDocuments`, and `findDocument` does not find it. Before the tombstone
   and from the next version on, the document is read as before:
   `thatADocumentMarkedAsDeletedIsNotReadFromTheTimeOfTheMark`.
-- `readDocumentVersions` gives the tombstone as a version with an empty document (`{}`), at its place in time. So
-  the number of versions goes up by one: `thatDeleteMarkerWorks`.
+- `readDocumentVersions` gives the tombstone as a deleted document, at its place in time: `deleted()` is true and
+  its tree is null. So the number of versions goes up by one: `thatDeleteMarkerWorks`. An empty document (`{}`)
+  written after it is a version of its own, not a tombstone:
+  `thatADocumentMarkedAsDeletedIsNotReadFromTheTimeOfTheMark`.
 - `deleteDocument` at the valid time of the tombstone removes it. The version before it is the document again:
   `thatDeleteMarkerWorks`, `thatADocumentMarkedAsDeletedIsNotReadFromTheTimeOfTheMark`.
 - A tombstone at the valid time of a version takes the place of that version. A version written at the valid time
@@ -290,7 +294,7 @@ from the end in descending order.
 - `readAllDocumentVersions` gives every version of every document of the entity type, also the versions of a
   deleted document and the tombstone itself, by id in the order of code points with the versions of one id
   together, and nothing of another entity type: `thatEveryVersionOfEveryDocumentIsReadTheDeletedOnesIncluded`.
-  Here a tombstone is a document whose `deleted()` is true and whose tree is null, not the `{}` of
+  Here a tombstone is a document whose `deleted()` is true and whose tree is null, as in
   `readDocumentVersions`, so `jackson()` gives null. The test also takes the first document alone and checks its
   id; it does not check that the rest is not read first.
 
@@ -301,6 +305,10 @@ A [link](../glossary.md#link) is the text `/Entity/id` in a field that the speci
 - `readTargetDocuments` gives the documents that a document links to, at a path and of one entity type. A link
   field that may link to two entity types is asked once for each. A path through an array is written with `[]`:
   `$.history.previousAddresses[]`: `thatReadLinkedDocumentsWork`.
+- The documents a link field leads to are read in pages as a list is: in the order of their ids, from the end for
+  a backward range, strictly after `after` and before `before`, each once. The limit counts the documents that are
+  there at the time, so a link to a document that is not written, or not at that time, takes no place in a page:
+  `thatThePagesOfLinkedDocumentsHoldTheDocumentsInsideTheirBoundsAndNoMissingOne`.
 - `readSourceDocuments` goes the other way: the documents of one entity type that link to a document at a path.
   `thatReadLinkedDocumentsWork` compares them with the links that were written.
 - A link is resolved when it is read: it is followed to its target as the target is at the time asked for. A
@@ -343,6 +351,10 @@ write to say, not for the store. The specification tells a provider one thing: w
 - A field that the specification does not have is kept, of any kind and at any depth: a text, a number, a
   boolean, null, an empty text, an object, an array, an empty object, an empty array, arrays inside arrays, and
   field names such as the empty name, `7`, `007` and `my field`: `thatAFieldTheSpecificationDoesNotHaveIsKept`.
+- A field whose name holds the syntax of a path is kept and read back as the field it is: a dot, a bracket, a
+  place in an array (`x[3]`), `[]`, the escape `\`, and a whole path (`$.a[0]`). Two fields whose names would make
+  one path, such as `a.b` and `a` with `b` in it, are two fields. Such a field is found by its text:
+  `thatAFieldWhoseNameHoldsTheSyntaxOfAPathIsKept`.
 - A value of another kind than the specification says is kept: null, a number, an object or an array where it
   says text; a text where it says number, boolean, object or array; null where it says object or array; null
   inside an array: `thatAValueOfAnotherKindThanTheSpecificationSaysIsKept`.
@@ -363,10 +375,10 @@ tests that cover each point most directly; the test classes of a provider hold m
 | Commit and cancel of a transaction | `MemoryTransactionTest` | `PostgresProviderTest`: `aCancelledTransactionWritesNothing`, `endingATransactionAgainDoesNothing`, `aCommitThatFailsFailsItsFuture` | `Neo4jProviderTest`: `aCancelledTransactionWritesNothing`, `endingATransactionAgainDoesNothing`; `Neo4jTransactionTest` |
 | That the store is read only when a reader asks for more (backpressure) | `AsyncIterablePublisherTest` (the Reactive Streams TCK), `AsyncIterablePublisherSignalsTest` | `ResultSetPublisherIntegrationTest` (the Reactive Streams TCK), `ResultSetPublisherSignalsTest` | `Neo4jProviderTest`: `aDocumentIsTakenFromTheStoreWhenItIsAskedFor` |
 | A version written with a time in another zone | No test. | `PostgresProviderTest`: `aVersionIsTheInstantWhateverZoneItWasWrittenWith` | `Neo4jProviderTest`: `aVersionIsTheInstantWhateverZoneItWasWrittenWith` |
-| A range with both bounds (`between`) on `findDocument`, or any range on the documents a link leads to; a document that is linked to twice | No test. | `PostgresProviderTest`: `findReturnsEveryMatchAndHonoursTheRange` | `Neo4jProviderTest`: `findHonoursTheRange`, `theLimitOfLinkedDocumentsCountsThoseThatAreWritten`, `aDocumentThatIsLinkedTwiceIsReadOnce` |
+| A range with both bounds (`between`) on `findDocument` | No test. | `PostgresProviderTest`: `findReturnsEveryMatchAndHonoursTheRange` | `Neo4jProviderTest`: `findHonoursTheRange` |
 | Large documents and long lists | No test. | `PostgresProviderTest`: `aDocumentOfAnySizeIsRead`, `aListOfAnySizeIsRead`, `aLongTextIsStoredAndFound` | `Neo4jProviderTest`: `aListOfAnySizeIsRead` |
-| The start of the provider | No test. | `PostgresProviderTest`: `instancesThatStartTogetherOnAnEmptyDatabaseAllStart` | `Neo4jProviderTest`: `instancesThatStartTogetherAllStart`, `aPlainIndexDoesNotStandInForTheConstraint` |
-| What is particular to the store of the provider | `KeySelectorTest`, `SubspaceTest`, `MemoryDirectoryTest`, `MemoryDeleteTest` | `PostgresProviderTest`: `theLimitOfAListCountsDocumentsAndABackwardRangeIsReadFromTheEnd`, `theVersionsOfADocumentAreReadInOrderOfTime` | `Neo4jRoundTripTest`, `Neo4jDocumentWriterTest` |
+| The start of the provider | `MemoryInitializerTest` | `PostgresProviderTest`: `instancesThatStartTogetherOnAnEmptyDatabaseAllStart`; `PostgresPortTest` | `Neo4jProviderTest`: `instancesThatStartTogetherAllStart`, `aPlainIndexDoesNotStandInForTheConstraint` |
+| What is particular to the store of the provider | `KeySelectorTest`, `SubspaceTest`, `MemoryDirectoryTest`, `MemoryDeleteTest`, `MemoryReverseLinkTest`, `MemoryVersionsTest`, `MemoryPageTest` | `PostgresProviderTest`: `theLimitOfAListCountsDocumentsAndABackwardRangeIsReadFromTheEnd`, `theVersionsOfADocumentAreReadInOrderOfTime` | `Neo4jRoundTripTest`, `Neo4jDocumentWriterTest` |
 
 The suite also leaves these out, and they are not in the table because the suite says nothing for or against
 them:
@@ -374,18 +386,12 @@ them:
 - **The delete policy.** The suite gives a `PersistenceDeletePolicy` to every call that takes one, but no test
   checks what a policy does. No provider decides anything by the argument.
 - **Errors.** No test checks how a call fails.
-- **`deleteAllEntities` for an entity type that the specification does not have.** The suite calls it for
-  `Person`, `Address` and `FunkyLongAddress` only. With the entity type `Stranger`, the call fails with a
-  `NullPointerException` on the memory and PostgreSQL providers. It comes from
-  `RxJsonPersistenceBridge.deleteAllEntities`, which looks the entity type up in the specification. The Neo4j
-  provider deletes such an entity type without looking at the specification.
 - **A text that looks like a link in a field that is not a link.** The memory and PostgreSQL providers follow it
   when asked for that path, the Neo4j provider does not, and LDS does not ask for either. So the suite must not.
   Run against the memory provider, the text is followed in both directions, also in a document of an entity type
   that the specification does not have.
-- **A time finer than a millisecond.** Every version in the suite is at a whole millisecond.
-- **`findDocument` after a version is deleted with `deleteDocument`.** On the memory provider such a delete leaves
-  what the version put in the index of values (`MemoryDeleteTest`).
+- **A time finer than a microsecond.** Every version in the suite is at a whole microsecond. The memory and
+  PostgreSQL providers cut what is finer, and the Neo4j provider keeps it.
 
 The suite checks four calls that the rest of LDS does not make: `deleteDocument`, `deleteAllDocumentVersions`,
 `deleteAllEntities` and `findDocument`. Core deletes with `markDocumentDeleted` (`PersistenceDeleteSagaAdapter`),
@@ -414,7 +420,7 @@ module: javadoc warns when a module on the class path links to a named one.
 - **The real engine.** A provider runs the suite against its real engine in a container, not against a
   substitute.
 - **A test must pass with and without what other tests wrote.** On PostgreSQL and Neo4j the documents of a test
-  stay in the store for the next test. On memory they are gone when the transaction closes. So a test first
+  stay in the store for the next test, and on memory for the next test of the same run. So a test first
   removes what it will write, and uses ids of its own.
 - **Two tests read a whole entity type that they have not emptied, and expect an exact answer.** `thatFindAllWorks`
   expects two `Person` documents at 2011-12-04, and `thatFindAllWithPathAndValueWorks` expects two with the
@@ -467,7 +473,7 @@ For PostgreSQL and Neo4j, give `linked-data-store-persistence-provider-postgres`
 (`./mvnw -T 1C clean verify`) runs the suite for all three.
 
 Surefire reports the suite under the name of the subclass, for example `MemoryPersistenceIntegrationTest`, with
-38 tests.
+42 tests.
 
 ## Not finished
 

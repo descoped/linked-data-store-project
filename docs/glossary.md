@@ -117,8 +117,9 @@ Every version of one document, ordered by valid time: `GET /{namespace}/{entityT
 
 ### Tombstone
 
-The version that a delete writes: an empty document, valid from the time of the delete. The versions before it
-stay, and an as-of read before that time still finds them. Code: `markDocumentDeleted`.
+The version that a delete writes: a version with no document, valid from the time of the delete. In the timeline it is
+`{"version": "...", "deleted": true}`. The versions before it stay, and an as-of read before that time still finds
+them. Code: `markDocumentDeleted`.
 
 ### As-of read
 

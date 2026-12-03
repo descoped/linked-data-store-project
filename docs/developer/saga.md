@@ -97,10 +97,14 @@ its steps are in the saga log too, and [the two sagas](core-write-path.md#the-tw
 A saga log is an append-only log of the entries of the sagas run with it. LDS has a pool of them (`SagaLogPool`),
 made at start by the provider whose class `sagalog.provider` names: `UndertowApplication.configureSagaLogProvider`
 finds the `SagaLogInitializer` of that class with `ServiceLoader`, and gives its `initialize` every key that starts
-with `sagalog.config.`, without that prefix. A class name that no `SagaLogInitializer` has ends the start with
-`NoSuchElementException`. A failure of `initialize` is tried again for
+with `sagalog.config.`, without that prefix. A class name that is missing, or that no `SagaLogInitializer` has, ends
+the start at once with an `IllegalStateException` that names the key and the classes there are: `No saga log
+provider nosuch (sagalog.provider); there are: [no.cantara.sagalog.memory.MemorySagaLogInitializer,
+no.cantara.sagalog.postgres.PostgresSagaLogInitializer]`. A failure of `initialize` is tried again for
 `sagalog.provider.initialization.max-wait-seconds`, with a wait of about
-`sagalog.provider.initialization.retry-interval-seconds` between tries.
+`sagalog.provider.initialization.retry-interval-seconds` between tries (`StartAttempts`), unless it is a fault of
+the configuration, which no later try mends (an `IllegalArgumentException` or a `ProviderException`): that ends the
+start at once.
 
 The `SagaExecutionCoordinator` registers `saga.number-of-logs` logs of its own instance with the pool, named `00`,
 `01` and so on, and makes the id of one more, `dead-saga`, which it does not register, so the pool never hands it out
@@ -251,16 +255,21 @@ after the saga thread pool, the observer, the transaction log, the index queue a
 before them, and after the HTTP server has stopped taking requests:
 
 1. The recovery stops: the trigger and the recovery thread pool are shut down (`SagaRecoveryTrigger.stop`), or the
-   recovery thread pool alone when recovery is off.
-2. The running sagas are waited for, at most 10 seconds (`awaitRunningSagas`). Each still has its thread pool, its
-   saga log and the stores it writes to.
-3. The coordinator stops its watchdog (`shutdown`).
+   recovery thread pool alone when recovery is off. A recovery that runs may complete within the time of the stop,
+   for both pools together; then it is interrupted.
+2. The running sagas are waited for, at most the time of the stop (`awaitRunningSagas`; `STOP_TIMEOUT`, 10 seconds,
+   unless the stop is given another). Each still has its thread pool, its saga log and the stores it writes to.
+3. The coordinator stops its watchdog (`shutdown`), also when a wait before it was interrupted.
 
-Then the saga thread pool is shut down: it takes no new step, waits up to 10 seconds for the steps that run, and then
-interrupts them (`shutdownNow`). A saga that is interrupted or refused fails, its saga log keeps what it did, and
-recovery runs it again, after a restart when the log is in PostgreSQL. The observer stops, and later the saga log
+The recovery thread pool is also a lifecycle of its own, `Saga recovery thread pool`, made before `Sagas`, so that it
+is stopped when the start fails before `Sagas` is made. Then the saga thread pool is shut down (`Pools.stop`): it
+takes no new step, waits for the steps that run at most the time of the stop, and then interrupts them
+(`shutdownNow`). The walks of sagas that wait in its queue are not run: each is cancelled, so its saga fails and gives
+back its saga log and its permit. The threads of the pool get a second more to end (`Pools.GRACE`). A saga that is
+interrupted or refused fails, its saga log keeps what it did, and recovery runs it again, after a restart when the
+log is in PostgreSQL. The observer stops, and waits for its thread at most the time of the stop; later the saga log
 pool is shut down: after that it gives out no log (`SagaPoolShutdownException`, which the trigger takes as the stop
-and not as a fault).
+and not as a fault). A stop on a thread that is interrupted does not wait: each pool is interrupted at once.
 [The application](core-application.md#stop) has the whole order.
 
 ## The readiness of the saga log
@@ -295,9 +304,8 @@ These are limits of the engine, each with what LDS does about it. The engine's
 - **The rejection policy.** A policy that runs a task on the thread that submits it cannot run a saga. LDS uses
   `AbortPolicy`: a saga the full pool refuses fails at once and gives back its log and its permit.
 - **A saga left in the queue at the stop.** The engine fails a saga whose next step `shutdownNow` takes out of the
-  queue only when the task `shutdownNow` gives back is cancelled. LDS shuts the saga thread pool down with
-  `shutdownNow` when it has not ended within 10 seconds and does not cancel those tasks, so such a saga does not
-  complete. Its saga log keeps it.
+  queue only when the task `shutdownNow` gives back is cancelled. LDS cancels each of those tasks (`Pools.stop`), so
+  such a saga fails and gives back its saga log and its permit (`ApplicationStopTest`).
 
 ## Rules to keep
 

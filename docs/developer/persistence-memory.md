@@ -43,10 +43,10 @@ through the interface of the API module.
 | `OrderedKeyValueTransaction` | The interface `MemoryRxPersistence` is written against: `set`, `clear`, `clearRange`, two forms of `getRange` and `getRangeReversed` on a named index of keys ordered as unsigned bytes. |
 | `MemoryTransaction` | The only implementation of that interface. One sorted map for each index, the lock, the undo log, and how a `KeySelector` is resolved to a key. |
 | `MemoryTransactionFactory` | Owns the maps, the lock and a pool of 8 threads (`Memory-Pool-Thread-N`). Makes transactions. |
-| `MemoryDirectory`, `Subspace` | The directory gives each namespace, entity type and path a short prefix. A `Subspace` is the part of the key space that starts with one prefix; it packs a tuple into a key and unpacks a key into a tuple. |
+| `MemoryDirectory`, `Subspace` | The directory gives each namespace, entity type and path a prefix of its own. A `Subspace` is the part of the key space that starts with one prefix; it packs a tuple into a key and unpacks a key into a tuple. |
 | `KeySelector`, `KeyValue` | Records. A `KeySelector` points at a key relative to a given key. A `KeyValue` is one entry of the store. |
 | `AsyncIterable`, `AsyncIterator`, `MemoryAsyncIterable`, `MemoryAsyncIterator` | A range of entries that is read one entry at a time. `MemoryAsyncIterator` answers "is there a next entry" on a thread of the pool. |
-| `AsyncIterablePublisher` | A Reactive Streams `Publisher` over an `AsyncIterable`. It delivers one entry for each one that is asked for. |
+| `AsyncIterablePublisher` | A Reactive Streams `Publisher` over an `AsyncIterable`. It delivers one entry for each one that is asked for, to each subscriber from an iterator of its own. |
 
 The provider is registered twice, as the build rules ask: `provides PersistenceInitializer with
 MemoryInitializer` in `module-info.java`, and the file
@@ -75,9 +75,10 @@ prefix of the key.
 
 ### The directory and the prefixes
 
-`MemoryDirectory.createOrOpen` gives a tuple a `Subspace` with a prefix of 2 bytes. The first tuple gets `0000`,
-the next `0001`, and so on. The same tuple always gets the same subspace. `MemoryRxPersistence` asks for two
-kinds:
+`MemoryDirectory.createOrOpen` gives a tuple a `Subspace` whose prefix is the next number of a counter, packed as
+a tuple integer: a type code that tells the length, then the bytes of the number. The first tuple gets `14` (0),
+the next `1501` (1), the 257th `160100` (256), and so on. No prefix begins another, so no key is in two subspaces,
+however many there are. The same tuple always gets the same subspace. `MemoryRxPersistence` asks for two kinds:
 
 - `getPrimary(namespace, entity)`: the tuple `(namespace, "Primary", entity)`.
 - `getIndex(namespace, entity, path)`: the tuple `(namespace, "PathValueIndex", entity, path)`, where the path has
@@ -94,8 +95,9 @@ In the subspace of its entity type, a fragment has the key
 ```
 
 - `version` is the [valid time](../glossary.md#valid-time) of the version, a nested tuple of seven numbers, each
-  negated: year, month, day, hour, minute, second, millisecond (`MemoryRxPersistence.toTuple`). Negated numbers
-  make a newer version sort before an older one.
+  negated: year, month, day, hour, minute, second, microsecond (`MemoryRxPersistence.toTuple`). Negated numbers
+  make a newer version sort before an older one. What is below a microsecond is cut off, so two versions within
+  one microsecond are one version; LDS gives a write a time to the microsecond.
 - `path` is the path of the leaf, with array indices: `$.name`, `$.friends[0]`.
 - `[type code]` is one byte, the code of `FragmentType`: 0 null, 1 deleted, 2 empty object, 3 empty array,
   4 text, 5 number, 6 boolean.
@@ -142,39 +144,40 @@ The tombstone is at `2021-01-01T00:00:00Z`.
 
 ```
 directory
-  0000 = ("ns", "Primary", "Person")
-  0001 = ("ns", "PathValueIndex", "Person", "$.age")
-  0002 = ("ns", "PathValueIndex", "Person", "$.alive")
-  0003 = ("ns", "PathValueIndex", "Person", "$.name")
-  0004 = ("ns", "PathValueIndex", "Person", "$.none")
-  0005 = ("ns", "PathValueIndex", "Person", "$.friends[]")
+  14   = ("ns", "Primary", "Person")
+  1501 = ("ns", "PathValueIndex", "Person", "$.age")
+  1502 = ("ns", "PathValueIndex", "Person", "$.alive")
+  1503 = ("ns", "PathValueIndex", "Person", "$.name")
+  1504 = ("ns", "PathValueIndex", "Person", "$.none")
+  1505 = ("ns", "PathValueIndex", "Person", "$.friends[]")
 
 map Primary, 8 entries (the value of $.alive is the one byte 01)
-  0000 ("ola", (-2021, -1, -1, 0, 0, 0, 0), "", b"\x01", 0) = ""
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.age", b"\x05", 0) = "42"
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.alive", b"\x06", 0) = ...
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.friends[0]", b"\x04", 0) = "/Person/"
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.friends[0]", b"\x04", 8) = "kari"
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.name", b"\x04", 0) = "Ola Nord"
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.name", b"\x04", 8) = "mann"
-  0000 ("ola", (-2020, -1, -2, -3, -4, -5, -6), "$.none", b"\x00", 0) = ""
+  14 ("ola", (-2021, -1, -1, 0, 0, 0, 0), "", b"\x01", 0) = ""
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.age", b"\x05", 0) = "42"
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.alive", b"\x06", 0) = ...
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.friends[0]", b"\x04", 0) = "/Person/"
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.friends[0]", b"\x04", 8) = "kari"
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.name", b"\x04", 0) = "Ola Nord"
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.name", b"\x04", 8) = "mann"
+  14 ("ola", (-2020, -1, -2, -3, -4, -5, -6000), "$.none", b"\x00", 0) = ""
 
 map PathValueIndex, 5 entries, each with an empty value
-  0001 (b"\x92\xcf\xce\xb3...", "ola", (-2020, -1, -2, -3, -4, -5, -6), (()))
-  0002 (b"\xbf\x8bE0...", "ola", (-2020, -1, -2, -3, -4, -5, -6), (()))
-  0003 (b"\xd5\x0d\x9c9...", "ola", (-2020, -1, -2, -3, -4, -5, -6), (()))
-  0004 (b"\xda9\xa3\xee...", "ola", (-2020, -1, -2, -3, -4, -5, -6), (()))
-  0005 (b"\xaf\x92\xb1~...", "ola", (-2020, -1, -2, -3, -4, -5, -6), ((0)))
+  1501 (b"\x92\xcf\xce\xb3...", "ola", (-2020, -1, -2, -3, -4, -5, -6000), (()))
+  1502 (b"\xbf\x8bE0...", "ola", (-2020, -1, -2, -3, -4, -5, -6000), (()))
+  1503 (b"\xd5\x0d\x9c9...", "ola", (-2020, -1, -2, -3, -4, -5, -6000), (()))
+  1504 (b"\xda9\xa3\xee...", "ola", (-2020, -1, -2, -3, -4, -5, -6000), (()))
+  1505 (b"\xaf\x92\xb1~...", "ola", (-2020, -1, -2, -3, -4, -5, -6000), ((0)))
 ```
 
 The key of `$.age` in bytes, in hexadecimal, with a space between the parts:
 
 ```
-0000  02 6f6c61 00  05 12f81b 13fe 13fd 13fc 13fb 13fa 13f9 00  02 242e616765 00  01 05 00  14
+14  02 6f6c61 00  05 12f81b 13fe 13fd 13fc 13fb 13fa 12e88f 00  02 242e616765 00  01 05 00  14
 ```
 
-`0000` is the prefix. `02 ... 00` is a text (`ola`, `$.age`). `05 ... 00` is the nested tuple of the version,
-with `12f81b` for -2020 and `13fe` for -1. `01 05 00` is the byte of the type code. `14` is the offset 0.
+`14` is the prefix. `02 ... 00` is a text (`ola`, `$.age`). `05 ... 00` is the nested tuple of the version,
+with `12f81b` for -2020, `13fe` for -1 and `12e88f` for -6000. `01 05 00` is the byte of the type code. `14` is
+the offset 0.
 
 ## How a write goes
 
@@ -188,7 +191,8 @@ with `12f81b` for -2020 and `13fe` for -1. `01 05 00` is the byte of the type co
 
 Index entries of the replaced version are not cleared. The comment in `createOrOverwrite` gives the reason:
 clearing them costs a read and a write for each fragment, and a wrong match in the index is always followed by a
-look in `Primary`. See [Not finished](#not-finished) for where that is not enough.
+look in `Primary`. What that look lets through, a version written again at the same time with another value, the
+bridge leaves out (see [find](#the-documents-with-a-value-at-a-path-find)).
 
 `set`, `clear` and `clearRange` change the map at once. For each change, `MemoryTransaction` puts what was
 there before into its undo log (`transactionLog`).
@@ -237,12 +241,12 @@ copies every entry between its two keys.
 
 ### The versions of a document: `readVersions`
 
-The range starts at the first key at or after `(id, before - 1 ms)`. It ends after the version that is valid at
-`after`, which is found as in `read`: at the first key at or after `(id, that version - 1 ms)`. When no
-version is valid at `after`, it ends at the first key at or after `(id, after)`. A missing `after` is the year 1,
-a missing `before` the start of the year 9999 (`END_OF_TIME`). So the range holds the version valid at `after` and
-every later version before `before`. A version with a valid time at or after `9999-01-01T00:00Z` is kept and
-an as-of read at its time gives it, but a read of the versions without `before` leaves it out.
+The range starts at the first key at or after `(id, before - 1 µs)`, or, without `before`, at the first key of
+the id: its newest version. It ends after the version that is valid at `after`, which is found as in `read`: at
+the first key at or after `(id, that version - 1 µs)`. When no version is valid at `after`, it ends at the first
+key at or after `(id, after)`, and without `after` at the end of the keys of the id (`endOfVersions`). So the range
+holds the version valid at `after` and every later version before `before`; without bounds, every version,
+however early or late its valid time (`MemoryVersionsTest`).
 
 The keys hold the negated time, so the range is stored newest first. A backward range is read as it is stored.
 A forward range is read from its last key (`getRangeReversed`) for the versions only, and each version, oldest
@@ -282,7 +286,7 @@ path. Tombstones are given. The bridge makes `readAllDocumentVersions` of it, fo
    last (an older version of the same document).
 3. For each entry left, `findAnyOneMatchingFragmentInPrimary` finds the version of that document at `snapshot`.
    If it is another version than the index entry says, the entry is dropped: the value was in an older version.
-   If it is a tombstone, the entry is dropped and a clean-up is started (see [Not finished](#not-finished)).
+   If it is a tombstone, the entry is dropped too. A read does not write, so the entry stays in the index.
 4. Otherwise the stream goes on with every fragment of that version from `Primary`.
 
 Of the range it is given, `find` uses the direction only. For a backward range it reads the index range from its
@@ -291,13 +295,11 @@ documents.
 
 `find` can give a document that does not have the value: when the first piece of two values is the same, when
 a number is written as the same text, and when a version was written again with another value. The caller must
-check. `RxJsonPersistenceBridge.findDocument` does, but nothing in `linked-data-store-core` calls `findDocument`.
-Core follows a link backward with `RxJsonPersistenceBridge.readSourceDocuments`, which also uses `find` and does not
-check.
-
-`find` also misses a document. The index holds the SHA-1 of the first piece of a value, and `readSourceDocuments`
-asks with the SHA-1 of the whole link text, so a link whose text is longer than the fragment capacity is never
-followed backward (see [the persistence interface](persistence-api.md#links-at-this-level)).
+check. The bridge does, for `findDocument` and for `readSourceDocuments`, with which core follows a link backward:
+it asks `find` with the first piece of the value, as the index holds it, and leaves out each document that does
+not hold the whole value at the path (see [the persistence interface](persistence-api.md#links-at-this-level)).
+So a link whose text is longer than the fragment capacity is followed backward, and a link that was replaced is
+not (`MemoryReverseLinkTest`).
 
 Every read gives its documents in the order of its range and the fragments of each document by path and offset, so
 the bridge cuts the documents from the stream as it comes and sorts nothing (see
@@ -309,12 +311,11 @@ the bridge cuts the documents from the stream as it comes and sorts nothing (see
 with the Reactive Streams TCK. How it
 works:
 
-- The publisher takes the iterator from the `AsyncIterable` in its constructor. A publisher is for one
-  subscriber.
-- `subscribe` makes a subscription and calls `onSubscribe`. The flag `publicationPending` starts as taken, and
-  is released when `onSubscribe` has returned. So an entry that is requested inside `onSubscribe` is delivered
-  after `onSubscribe` has returned, also when another thread delivers it. A publisher without an iterator
-  signals `onError` after `onSubscribe`.
+- `subscribe` takes an iterator of its own from the `AsyncIterable`, so each subscriber is given every entry. It
+  makes a subscription and calls `onSubscribe`. The flag `publicationPending` starts as taken, and is released
+  when `onSubscribe` has returned. So an entry that is requested inside `onSubscribe` is delivered after
+  `onSubscribe` has returned, also when another thread delivers it. When the iterable gives no iterator, or fails
+  to, the subscriber gets `onError` after `onSubscribe`.
 - `request(n)` adds `n` to the count `requested`, up to `Long.MAX_VALUE`, and tries to start a publication. A
   request for 0 or less ends the stream with `onError` (`requested amount must be > 0`).
 - A publication (`asyncIterate`) is one entry. It asks `AsyncIterator.onHasNext()`, a `CompletableFuture` that
@@ -328,7 +329,9 @@ works:
   more is requested than is published.
 - `onError` and `onComplete` cancel the subscription first, so nothing follows them. `cancel` drops the
   subscriber.
-- A failure of `onHasNext()`, of `next()` or of the `onNext` of the subscriber ends the stream with `onError`.
+- A failure of `onHasNext()`, of `next()` or of the `onNext` of the subscriber ends the stream with `onError`. So
+  does an `onHasNext()` that cannot be asked: when the pool of the store is shut down, the subscriber gets the
+  `RejectedExecutionException`, and `subscribe` and `request` return.
 
 What follows from this:
 
@@ -351,30 +354,33 @@ were observed by calling the classes.
 
 | Call | What it does |
 |---|---|
-| `commit()` | Releases the lock. Nothing else: the changes are in the map already. The undo log is not emptied. |
+| `commit()` | Empties the undo log and releases the lock. Nothing else: the changes are in the map already. |
 | `cancel()` | Puts back what the undo log holds, last change first, empties the log, and releases the lock. |
-| `close()` | With `cancelTxOnClose` false: the same as `commit()`. With `cancelTxOnClose` true: the same as `cancel()`. |
+| `close()` | The default of `Transaction`: `commit()`, and `cancel()` when the commit fails. |
 
-`cancelTxOnClose` is false in a running LDS (see [Configuration](#configuration)). So in LDS, **closing a
-transaction commits it**, also when the work in it failed. This is the opposite of the rule of the project that
-transactions commit only when asked and roll back otherwise (see [the invariants](architecture.md#the-invariants)),
-which the memory provider does not meet yet. Core's writes do not close their transaction: they commit when the
-write completed and cancel when it failed (`WriteTransaction` in core), so a write that fails is undone from the
-undo log and leaves nothing. Core's reads end with `close()`.
+A transaction ends once: after `commit()` or `cancel()`, another `commit()` or `cancel()` does nothing, so a
+`cancel()` after a `commit()` leaves the commit. **Closing a transaction commits it**, also when the work in it
+failed. This is the opposite of the rule of the project that transactions commit only when asked and roll back
+otherwise (see [the invariants](architecture.md#the-invariants)), which the memory provider does not meet yet.
+Core's writes do not close their transaction: they commit when the write completed and cancel when it failed
+(`WriteTransaction` in core), so a write that fails is undone from the undo log and leaves nothing. Core's reads
+end with `close()`.
 
-After `commit` or `cancel`, a call that touches the map throws `IllegalStateException` (`Attempting to access
-database from within a closed transaction.`). That holds for `cancel()` itself: after `commit()`, a `cancel()` of
-a transaction that changed something throws it, and changes nothing.
+After the end, a call that touches the map throws `IllegalStateException` (`Attempting to access database from
+within a closed transaction.`). A read transaction does not write: `set`, `clear` and `clearRange` throw
+`IllegalStateException` (`A read-only transaction does not write.`), because it holds the lock that readers
+share.
 
 `commit()` and `cancel()` give a `TransactionStatistics`. The provider counts nothing in it.
 
 The lock belongs to the thread that made the transaction. `commit`, `cancel` and `close` must be called on that
-thread. On another thread they throw `IllegalMonitorStateException`, and the lock is then never released. Core
-makes and ends each transaction on one thread: a write on the thread of its saga step (`WriteTransaction`), a read
-that is composed of several reads on a thread of the store that opens and closes it (`StoreReads`), the reads of
-the index queue worker and of the index rebuild on a scheduler of their own that opens and closes the transaction
+thread. On another thread `commit` and `cancel` give a failed future (`IllegalStateException`, which names both
+threads) and leave the transaction open, so its own thread can still end it and release the lock. Core makes and
+ends each transaction on one thread: a write on the thread of its saga step (`WriteTransaction`), a read that is
+composed of several reads on a thread of the store that opens and closes it (`StoreReads`), the reads of the index
+queue worker and of the index rebuild on a scheduler of their own that opens and closes the transaction
 (`Single.using` in `IndexQueueWorker`, `Flowable.using` in `IndexRebuild`), and the other reads in a
-`try (Transaction tx = ...)` block around a blocking call. That is why this does not show.
+`try (Transaction tx = ...)` block around a blocking call.
 
 `runAsyncInIsolatedTransaction` runs a function in a transaction of its own on a thread of the pool.
 
@@ -383,9 +389,9 @@ the index queue worker and of the index rebuild on a scheduler of their own that
 | Call | What it does |
 |---|---|
 | `markDeleted` | Clears the range `(id, version)` in `Primary` and sets a tombstone there. This is what a `DELETE` request of LDS does (`PersistenceDeleteSagaAdapter` in core). The index is not touched. |
-| `delete` | Clears the range `(id, version)` in `Primary`: the version, or the tombstone, is gone. |
+| `delete` | Reads every fragment of the version, clears the index entry of each one at offset 0, then clears the range `(id, version)` in `Primary`: the version, or the tombstone, is gone. |
 | `deleteAllVersions` | Reads every fragment of the id, clears the index entry of each one at offset 0, then clears the range `(id)` in `Primary`. |
-| `deleteAllEntities` | Clears the whole subspace of the entity type in `Primary`, and the subspace of each path it is given in `PathValueIndex`. The bridge gives it the paths it makes from the specification (`RxJsonPersistenceBridge.deleteAllEntities`). The index subspace of any other path is not cleared. |
+| `deleteAllEntities` | Reads every fragment of the entity type, clears the index entry of each one at offset 0, at whatever path it holds a value, then clears the whole subspace of the entity type in `Primary`. It does not ask the specification, so it deletes the documents of an entity type the specification does not have too. |
 
 Core calls only `markDeleted`. The other three are called by the [shared suite](../glossary.md#shared-suite).
 None of them uses the `PersistenceDeletePolicy` it is given.
@@ -395,22 +401,9 @@ None of them uses the `PersistenceDeletePolicy` it is given.
 | Key | Default | Meaning |
 |---|---|---|
 | `persistence.provider` | `mem` in the server | `mem` selects this provider. Read by `PersistenceConfigurator` in core. |
-| `persistence.fragment.capacity` | `8192` in the server | The largest number of bytes of one piece of a text. `MemoryInitializer` gives it to the bridge. It is the one key in `MemoryInitializer.configurationKeys()`, so LDS does not start without it: `PersistenceConfigurator` throws `Configuration missing for: [persistence.fragment.capacity]` (`PersistenceConfiguratorTest` in core). `MemoryInitializer.initialize` has a default of its own, 8192, for a map without the key; LDS never gives it such a map. |
-| `persistence.mem.transaction.cancel-on-close` | `false` | Whether `close()` of a transaction cancels. `MemoryInitializer.initialize` reads it from the map it is given. |
+| `persistence.fragment.capacity` | `8192` in the server | The largest number of bytes of one piece of a text, a whole number above 0. `MemoryInitializer` gives it to the bridge. It is the one key in `MemoryInitializer.configurationKeys()`, so LDS does not start without it: `PersistenceConfigurator` throws `Configuration missing for: [persistence.fragment.capacity]` (`PersistenceConfiguratorTest` in core). A value that is not a whole number, an empty one, or one of 0 or less throws `IllegalArgumentException` with the key in its message (`MemoryInitializerTest`): a fault of the configuration, which ends the start at once instead of being tried again. `MemoryInitializer.initialize` has a default of its own, 8192, for a map without the key; LDS never gives it such a map. |
 
-`PersistenceConfigurator` gives `initialize` only the keys that `configurationKeys()` names. The key
-`persistence.mem.transaction.cancel-on-close` is not among them, so it cannot be set in the configuration of
-LDS: a value in `conf/application.properties` does not reach the provider. No file of the configuration has the
-key, so the variable `LDS_PERSISTENCE_MEM_TRANSACTION_CANCEL_ON_CLOSE=true` stops the start:
-
-```
-Exception in thread "main" io.descoped.config.ConfigurationException: environment variable(s)
-LDS_PERSISTENCE_MEM_TRANSACTION_CANCEL_ON_CLOSE match no configuration key: a variable LDS_<KEY> overrides a key
-that a source defines, written as the key, with every non-alphanumeric character as _, or that in upper case
-(LDS_SERVER_PORT for server.port)
-```
-
-Only code that calls `MemoryInitializer.initialize` itself can set the key. The shared suite does.
+`PersistenceConfigurator` gives `initialize` only the keys that `configurationKeys()` names.
 
 `initialize` does not use the default namespace and the managed domains it is given. Each call builds a new,
 empty store with its own pool of threads. `RxJsonPersistence.close()` shuts the pool down
@@ -420,7 +413,7 @@ LDS started with the defaults of the server logs:
 
 ```
 ... PersistenceConfigurator - Using persistence provider: mem
-... PersistenceConfigurator - Persistence provider initialization attempt # 1
+... StartAttempts - Persistence provider initialization attempt # 1
 ... PersistenceConfigurator - Persistence service-provider configured
 ```
 
@@ -472,14 +465,18 @@ the code.
 
 | Class | Framework | What it checks |
 |---|---|---|
-| `MemoryPersistenceIntegrationTest` | TestNG | The shared suite, described in [the shared suite](persistence-tck.md). It starts the provider with a fragment capacity of 1024 and with `persistence.mem.transaction.cancel-on-close` set to `true`. The suite closes its transactions without committing, so with that setting every test leaves the store as it found it. |
+| `MemoryPersistenceIntegrationTest` | TestNG | The shared suite, described in [the shared suite](persistence-tck.md). It starts the provider with a fragment capacity of 1024. |
 | `AsyncIterablePublisherTest` (package `reactivestreams`) | TestNG | The Reactive Streams TCK (`PublisherVerification`) for `AsyncIterablePublisher`. The publisher under test is a range over at most 1000 entries of an index named `AnyIndex`, in a write transaction that is cancelled after each test. The publisher that must fail is one whose iterable gives no iterator. Timeouts are 100 ms, and 500 ms for the check that a publisher lets go of its subscriber. |
-| `AsyncIterablePublisherSignalsTest` | JUnit | Four cases the TCK does not pin: nothing is delivered before `onSubscribe` has returned; nothing follows the error of an iterator that fails; nothing follows the error of a request for nothing; an iterator that cannot tell whether there is more fails the stream. |
+| `AsyncIterablePublisherSignalsTest` | JUnit | Six cases the TCK does not pin: nothing is delivered before `onSubscribe` has returned; nothing follows the error of an iterator that fails; nothing follows the error of a request for nothing; an iterator that cannot tell whether there is more fails the stream; each subscriber is given every entry; a subscriber of a store whose pool is shut down is given the error. |
 | `KeySelectorTest` | JUnit | What each kind of selector resolves to in a store with the keys 1, 3 and 5; that a range runs from its first selector to before its second; the limit; equality of `KeySelector` and `KeyValue`. |
 | `SubspaceTest` | JUnit | Packing and unpacking, `contains`, the two ranges, and that a subspace keeps its own copy of the prefix. |
-| `MemoryTransactionTest` | TestNG | That `cancel` puts back what `set` and `clearRange` changed, and that the transaction cannot be used after it. |
-| `MemoryDeleteTest` | JUnit | What a delete of one version does to the maps: the version is cleared from `Primary`, and its entries in `PathValueIndex` stay (see [Not finished](#not-finished)). |
-| `MemoryDirectoryTest` | TestNG | That the directory gives 65536 different prefixes of 2 bytes. |
+| `MemoryTransactionTest` | TestNG | That `cancel` puts back what `set` and `clearRange` changed, and that the transaction cannot be used after it; that a `cancel` after a `commit` leaves the commit; that a transaction ended on another thread fails there and can still be ended on its own; that a read transaction does not write. |
+| `MemoryDeleteTest` | JUnit | What a delete does to the maps: a delete of one version clears it from `Primary` and its entries from `PathValueIndex`; a delete of every document of an entity type clears the index entry of every value, at any path. |
+| `MemoryDirectoryTest` | TestNG | That no two of 131,073 subspaces share a key (no prefix begins another), and that the same tuple opens the same subspace. |
+| `MemoryInitializerTest` | JUnit | That a fragment capacity of `0`, `-1`, `abc` or nothing stops the start and names the key, that `1` starts, and that a key the provider does not name changes nothing. |
+| `MemoryPageTest` | JUnit | That a page before an id with no id after is read backward and keeps its limit, with `first` as with `last`. |
+| `MemoryReverseLinkTest` | JUnit | Links followed backward: a read past 16 documents deleted at the time of their version ends; a link replaced at the same time is not followed; a link longer than the fragment capacity is; a document whose link only begins the same takes no place in a page. |
+| `MemoryVersionsTest` | JUnit | That every version is among the versions of a document, forward and backward, from the year 0 to the year 9999. |
 
 The tests of `linked-data-store-core` also run on this provider: `TestServerListener` starts the application
 with `persistence.provider=mem` (`application_test.properties` in core).
@@ -487,75 +484,18 @@ with `persistence.provider=mem` (`application_test.properties` in core).
 The tests run in the build of the module; the commands are in [the build](build.md). They run on the class
 path, JUnit and TestNG together.
 
-No test of the module covers: `close()` after `commit()`; a write that fails part of the way; the clean-up in
-`find`.
+No test of the module covers a write that fails part of the way.
 
 ## Not finished
 
 Each paragraph below is something the code does and, where it says "observed", was seen in a running LDS or by
 calling the classes of the built module.
 
-Not finished: **a read that follows links backward can stop the whole store.** When `find` meets a document whose
-version at `snapshot` is a tombstone with the same valid time as the index entry, it starts a clean-up with
-`runAsyncInIsolatedTransaction(..., false)`. That task runs on the pool and waits for the write lock, which it
-cannot get while the read that started it holds the read lock. Each such document takes one of the 8 threads.
-When all 8 wait, the read gets no thread to deliver its entries, never ends, and never releases its lock. Every
-later read and write then waits too. Observed: nine documents written with a link to the same target and deleted
-with the same `timestamp` as their version, then a GraphQL query for the links to the target; the query, a
-`GET` and a `PUT` after it had no answer in 10 seconds, and a thread dump showed the 8 threads of the pool parked in
-`MemoryTransaction.<init>`. `/ping` and `/health/alive`, which do not touch the store, answered `200`;
-`/health/ready` answered `503` after 2 seconds, with the store `DOWN` (`no answer within 2000 ms`). After a
-`SIGTERM`, LDS ended 81 seconds later. With eight such documents there was no hang, and none with twelve
-documents that were deleted at a later time than their version.
-
-Not finished: **a delete of one version leaves its index entries.** `delete` builds the clean-up of the entries in
-`PathValueIndex` of each fragment of the version and never runs it, then clears the version in `Primary`.
-`deleteAllVersions` does run it. The entries stay in the map. `MemoryDeleteTest` shows it.
-
-Not finished: **the clean-up of `find` clears nothing.** When `find` meets a tombstone, the clean-up it starts
-calls `clear` on the index `PathValueIndex` with the key of the tombstone in `Primary`. No index entry has that
-key.
-
-Not finished: **a link that was replaced is still followed backward.** Index entries of a version that is written
-again are not cleared, and `RxJsonPersistenceBridge.readSourceDocuments` does not check the documents `find`
-gives it. Observed: a `Person` written with a link to one `Company` and written again, with the same
-`timestamp`, with a link to another, is still listed under the first company.
-
 Not finished: **time is not an instant.** `toTuple` takes the year, month, day, hour, minute and second of the
 `ZonedDateTime` as they are, without moving it to UTC, and `toTimestamp` reads them back as UTC. Core moves every
 time of a request to UTC before it reaches the provider, the `timestamp` of REST and the `snapshot` of GraphQL
 (`RequestTime` in core), so this is not seen through LDS. Observed by calling the classes: a version written at
 `2020-01-01T01:00+01:00` is read back with the key `2020-01-01T01:00Z[Etc/UTC]`, an hour later.
-
-Not finished: **a version has the precision of a millisecond.** What is below a millisecond is cut off. Two
-versions within one millisecond are one version: the later write replaces the earlier. Observed over REST.
-
-Not finished: **`close()` after `commit()` fails when `cancelTxOnClose` is true.** `commit` does not empty the
-undo log, so `close` tries to cancel and throws `IllegalStateException`. Observed by calling the classes, with a
-transaction that wrote; one that only read closes without it. The write stays.
-
-Not finished: **a read-only transaction can write.** `readOnly` only chooses the lock. `set` and `clear` are not
-refused.
-
-Not finished: **the directory runs out without saying so.** After 65536 subspaces the counter of prefixes starts
-again at `0000`, and two subspaces then share a prefix. A subspace is one namespace and entity type, or one
-namespace, entity type and path. Observed by calling `MemoryDirectory`.
-
-Not finished: **one publisher, one subscriber.** A second subscriber to an `AsyncIterablePublisher` shares the
-iterator of the first and gets the entries the first did not take. And when the pool is shut down, `subscribe`
-throws `RejectedExecutionException`; it does not signal `onError`. Both observed by calling the classes.
-
-Not finished: **the fragment capacity is not checked.** A value that is not a number fails each attempt to start
-the provider; LDS tries again after a wait of half a second to a second and a half, until
-`persistence.initialization.max-wait-seconds` (60 in the server) is used up, and then ends with
-`NumberFormatException` (observed with `abc` and a wait of 3 seconds: four attempts). An empty value does the same
-(`For input string: ""`): the configuration gives the provider an empty text, not a missing key, so it is not
-`Configuration missing`. With `0`, LDS starts, and a write of a document with a text never ends: the thread of the
-saga loops in `FlattenedDocumentLeafNode.putString` of the API module, putting an empty piece at offset 0 again and
-again, with the write lock, so no read gets an answer after it. Observed in the image: the `PUT` and a `GET` after
-it had no answer, one processor stayed busy, and the memory did not grow; after more than a minute the container
-still ran. With `-1`, LDS starts, and a write of a document with a text is answered `500`
-(`capacity < 0: (-1 < 0)` in the log) and leaves nothing: a `GET` of the id answers `404`.
 
 Not finished: `MemoryRxPersistence.hasPrevious` and `hasNext` are not called by the bridge, which has its own.
 `MemoryRxPersistence.tickForward` is not called at all. Tests of this module that are still TestNG without having

@@ -81,10 +81,10 @@ provider are gone. Then it takes these steps:
    `performance_by_threads.dat` and five gnuplot scripts, `performance_by_threads*.gnu`, there. Then gnuplot draws
    each script into the SVG file of its name, `performance_by_threads*.svg`. Both run in the controller. It fails
    the run when one of them fails.
-9. `stop_test_containers` runs when the script ends after step 1, also after a failure (`trap ... EXIT`). It copies
-   the log of LDS and the log of the load tester to the results folder and removes the containers and their data.
-   When step 1 fails, it does not run: the containers that started are left, and
-   `./interactive.sh <provider> down` removes them.
+9. `stop_test_containers` runs when the script ends, also after a failure, and also when step 1 fails: the
+   `trap ... EXIT` is set before step 1. It copies the log of LDS and the log of the load tester to the results
+   folder and removes the containers and their data, so containers that failed to start are removed too, and their
+   logs kept.
 
 The load takes about five minutes: 42 seconds of warm-up and 21 runs of 12 seconds. Building the images, starting
 the engines and filling LDS with 5 120 documents come on top.
@@ -150,17 +150,18 @@ that way by the load tester.
 
 `HTTPLoadTestBaselineStatistics.main` takes the results folder, the folder to write to, and the start of the
 names of the plot files. With other arguments, or a folder that is not there or cannot be written to, it says so
-on standard error and ends with exit status 0 without writing anything; in a run, gnuplot then finds no script and
-the run fails. For each `.csv` file it reads the `.json` file of the same name, one request at a time, because a
+on standard error and ends with exit status 2 without writing anything, and the run fails. For each file whose name
+ends in `.csv`, in any case, it reads the `.json` file of the same name, one request at a time, because a
 file holds tens of megabytes. A request is a read when its `test_tags` holds `(Read-URL:` and a write when it holds
 `(Write-URL:`. A request that is neither is counted and reported on standard error, and is in none of the statistics
 of reads and writes; its concurrency is recorded all the same (`wc-`, `cc-`). A read or a write whose
 `test_deviation_flag` is set is counted and reported on standard error too, and otherwise kept as any other.
 
-`Statistics` keeps the latencies of reads and writes that succeeded and that failed, and the concurrency the
-load tester reports. `sample` closes a run: it stores 23 statistics (count, count each second, minimum, mean,
-percentiles, maximum and others) for each of 8 kinds (`r-`, `w-`, none, `rf-`, `wf-`, `f-`, `wc-`, `cc-`) at
-the number of threads of the run.
+`Statistics` keeps the latencies of reads and writes that succeeded and that failed, and the concurrency the load tester
+reports. The kinds none and `f-` are reads and writes together; the concurrency (`wc-`, `cc-`) is in no statistic of
+latencies. `sample` closes a run: it stores 23 statistics (count, count each second, minimum, mean, percentiles, maximum
+and others) for each of 8 kinds (`r-`, `w-`, none, `rf-`, `wf-`, `f-`, `wc-`, `cc-`) at the number of threads of the
+run.
 
 `GnuplotFileGenerator` writes one data file, `<name>.dat`, with a block for each statistic, and five gnuplot
 scripts that draw it. Each script writes an SVG file of its own name.

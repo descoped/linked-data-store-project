@@ -108,12 +108,12 @@ addresses](#the-health-addresses) tells what each answers. The compose file of t
 answered `404`.
 
 `docker stop` sends the signal TERM to the Java program. LDS then stops in order, as [Stopping](#stopping) describes,
-and the container ends with exit code 143. With a write held up, a stop took 30 and 41 seconds in the runs of
-[Stopping](#stopping); the waits of its parts add up to more, so a stop can take longer than a minute. A container
-that is ended by force before LDS has stopped has crashed, as far as its writes go; see [Writes that fail, crashes and
-recovery](#writes-that-fail-crashes-and-recovery). Docker ends a container by force 10 seconds after `docker stop`
-unless it is given longer, so give LDS at least a minute: `docker stop -t 60 <container>`, and in a compose file of
-your own `stop_grace_period: 60s`, as the compose file of the repository has.
+and the container ends with exit code 143. With a write held up, a stop takes about half a minute, as
+[Stopping](#stopping) tells; the waits of all its parts add up to more, so a stop can take longer than a minute. A
+container that is ended by force before LDS has stopped has crashed, as far as its writes go; see [Writes that fail,
+crashes and recovery](#writes-that-fail-crashes-and-recovery). Docker ends a container by force 10 seconds after
+`docker stop` unless it is given longer, so give LDS at least a minute: `docker stop -t 60 <container>`, and in a
+compose file of your own `stop_grace_period: 60s`, as the compose file of the repository has.
 
 ### Diagnostics with the debug image
 
@@ -205,7 +205,7 @@ LDS does this when it starts, in this order:
    them back, so a PostgreSQL without room for the pool ends the start (see [Connections and the
    pool](#connections-and-the-pool)).
 5. With search on, it makes the search index and the index queue. It does not wait for Solr, so LDS starts when
-   Solr is away.
+   Solr is away. An index queue in PostgreSQL waits for its database, as the transaction log does.
 6. It connects to the transaction log.
 7. It starts its parts. It begins to complete the writes that its own saga log holds from an earlier run, and from
    then on looks for unfinished writes at intervals (see [Writes that fail, crashes and
@@ -243,29 +243,34 @@ An engine that does not answer at start is tried again:
 | The saga log | `sagalog.provider.initialization.max-wait-seconds` | 30 seconds | 1 to 3 seconds (`sagalog.provider.initialization.retry-interval-seconds`, 2, give or take half) |
 | The transaction log | `txlog.rawdata.provider.initialization.max-wait-seconds` | 30 seconds | 1 to 3 seconds (`txlog.rawdata.provider.initialization.retry-interval-seconds`, 2, give or take half) |
 
-With search on and the transaction log in PostgreSQL, the wait of the transaction log does not come into play when
-its database cannot be reached: the index queue is made there first, and the start fails at once.
+With search on and the transaction log in PostgreSQL, the index queue is made first, in the database of the
+transaction log, and waits for that database for `txlog.rawdata.provider.initialization.max-wait-seconds` too,
+trying about once a second.
 
 The pause is chosen at random each time, so that several LDS that start together do not try at the same moments.
-Each try is one line of the log. Why a try failed is not said until the wait is over. In this run LDS had its
-documents, its saga log and its transaction log in PostgreSQL, and PostgreSQL was started six seconds after LDS:
+Each try is one line of the log, and a try that failed is one more, with its cause. A value of the configuration
+that can never work, such as a port that is not a number, is not tried again: it ends the start at once (see
+[A value that is wrong](configuration.md#a-value-that-is-wrong)). In this run LDS had its documents in a PostgreSQL
+that did not answer, and was told to stop ten seconds after it was started (the lines of the connection pool are
+left out):
 
 ```
-23:43:31.053 INFO  Persistence provider initialization attempt # 1
-23:43:33.509 INFO  Persistence provider initialization attempt # 2
-23:43:35.650 INFO  Persistence provider initialization attempt # 3
-23:43:37.217 INFO  Persistence provider initialization attempt # 4
-23:43:39.663 INFO  Persistence provider initialization attempt # 5
-23:43:42.158 INFO  Persistence provider initialization attempt # 6
-23:43:42.250 INFO  Persistence service-provider configured
-23:43:42.256 INFO  SagaLogPool provider initialization attempt # 1
-23:43:44.134 INFO  SagaLogPool initialized!
-23:43:44.136 INFO  Transaction-log provider initialization attempt # 1
-23:43:44.161 INFO  Transaction-log initialized
-23:43:44.319 INFO  Server started in 13494ms..
+20:10:33.307 INFO  Persistence provider initialization attempt # 1
+20:10:34.351 INFO  Persistence provider could not be made, tried again:
+                   com.zaxxer.hikari.pool.HikariPool$PoolInitializationException: Failed to initialize pool:
+                   Connection to localhost:1 refused. Check that the hostname and port are correct and that the
+                   postmaster is accepting TCP/IP connections.
+20:10:34.981 INFO  Persistence provider initialization attempt # 2
+...
+20:10:42.614 INFO  Persistence provider initialization attempt # 6
+20:10:43.491 WARN  ShutdownHook triggered..
+20:10:43.494 INFO  Persistence provider could not be made, tried again: ...
+20:10:43.494 ERROR LDS could not be made; what was made is stopped
+20:10:43.494 INFO  LDS was asked to end while it started: java.lang.RuntimeException: Interrupted while
+                   attempting to sleep, interrupt status preserved.
 ```
 
-While LDS waited, a request to `/ping` got no connection.
+While LDS waits, a request to `/ping` gets no connection.
 
 When the wait is over, LDS stops what it had made and ends with exit code 1, as [a start that
 fails](configuration.md#when-lds-does-not-start) does.
@@ -277,8 +282,8 @@ two tries and ended after 67 seconds with exit code 1, a log of 2151 lines and
 is running and that there is a working network connection to it.` The key does not cut a try short. The waits inside
 a try are random, so the time is not the same in every run.
 
-A signal that comes while LDS still waits for an engine ends it at once, with exit code 143 and no line in the
-log. Nothing is stopped in order then.
+A signal that comes while LDS still waits for an engine ends the wait: LDS stops what it had made, in order, and
+ends with exit code 143, as in the run above, within milliseconds of the signal.
 
 [Configuration](configuration.md#an-engine-that-is-away) has the messages of a start that fails: a wrong
 password, a database that is not there, a value that is wrong. Every start that fails ends the process.
@@ -409,21 +414,28 @@ stops its parts in the reverse order of the one they were started in, so that a 
    completed; LDS waits 10 seconds at most for them. A request that is not completed by then loses its connection
    without an answer, also one whose body has not all arrived. Then the port is closed.
 2. The readiness checks.
-3. The sagas. LDS stops looking for unfinished writes; a round of recovery that is under way is given up to 40
-   seconds to end. The writes that are under way are completed; LDS waits 10 seconds at most for them. A write
-   that is not completed by then fails, and stays in the saga log.
-4. The threads of the sagas, given 10 seconds to end and 10 more after they are interrupted; then the saga
-   observer and the transaction log.
-5. With search on: the rebuild of the search index, if it runs; the sending of the index queue, given 10 seconds
-   to end what it sends and 10 more for its thread; the index queue; and the connection to Solr. An update that
-   is in the index queue in PostgreSQL stays there and is sent after the next start.
-6. The saga log, the threads the store is read on, and the store of the documents.
+3. The sagas. LDS stops looking for unfinished writes; a round of recovery that is under way is given 10 seconds
+   to end, and is then interrupted. The writes that are under way are completed; LDS waits 10 seconds at most for
+   them. A write that is not completed by then fails, and stays in the saga log.
+4. The threads of the sagas, given 10 seconds to end what they run. Then they are interrupted and get one second
+   more, and a step that waited for a thread and had not begun is not run: its write fails and stays in the saga
+   log. Then the saga observer, given 10 seconds, and the transaction log.
+5. With search on: the rebuild of the search index, if it runs, given 10 seconds; the sending of the index queue,
+   given 10 seconds to end what it sends, then interrupted, with one second more for its thread; the index queue;
+   and the connection to Solr. An update that is in the index queue in PostgreSQL stays there and is sent after the
+   next start.
+6. The saga log, the threads the store is read on, given 10 seconds and then interrupted, and the store of the
+   documents.
 
-The waits have no key. When a wait runs out, the log has one of these lines, at the level `WARN`:
-`Requests were still being handled after PT10S. They lose their connection when the HTTP server stops.` or
+The waits have no key, and a part that is still busy when its wait runs out is interrupted, so that the stop goes
+on. When a wait runs out, the log has one of these lines, at the level `WARN`:
+`Requests were still being handled after PT10S. They lose their connection when the HTTP server stops.`,
 `Sagas were still running after PT10S. They fail when their thread pool is shut down, and are recovered from their
-saga logs.` A part that fails to stop is logged as `... did not stop cleanly`, at the level `ERROR`, and the parts
-after it are stopped all the same. LDS has stopped when the log says `Leaving.. Bye!`.
+saga logs.` or `The saga thread pool still had work after PT10S; it is interrupted`. Threads that have not ended a
+second after they were interrupted are logged at the level `ERROR`, as `The threads of The saga thread pool had not
+ended PT1S after they were interrupted`, and LDS goes on stopping. A part that fails to stop is logged as `... did
+not stop cleanly`, at the level `ERROR`, and the parts after it are stopped all the same. LDS has stopped when the
+log says `Leaving.. Bye!`.
 
 In this run a `PUT` had sent the first 8 bytes of its body when LDS was told to stop. It sent the rest three
 seconds later and was answered `201 Created`. A request sent in between:
@@ -442,23 +454,20 @@ The log of that stop:
 ```
 
 The process ended with exit code 143, which is the code of a process that was ended by TERM. After that a
-request got no connection. An LDS with nothing to complete stopped within a few milliseconds. When the rest of
-the body did not come, the request lost its connection 10 seconds after the signal, the log had the line about
+request got no connection. An LDS with nothing to complete stopped within a few milliseconds: in a run with
+everything in memory, `Leaving.. Bye!` came 4 milliseconds after `ShutdownHook triggered..`. When the rest of the
+body did not come, the request lost its connection 10 seconds after the signal, the log had the line about
 requests, and LDS ended right after.
 
 Ctrl-C in the terminal of an LDS on the JDK sends the signal INT. LDS stops in the same order; in a run the
 exit code was then 130.
 
-A stop takes longer than the first wait when a write is held up. In two runs LDS had its documents and its saga log
-in PostgreSQL, and a write of a document was held up there, by a lock on the table of the documents, when LDS was
-told to stop:
-
-- The write had been answered already (it was sent with `sync=false`). LDS waited 10 seconds, logged the line
-  about sagas, logged `Pool did not terminate` at the level `ERROR` 20 seconds after that, and ended 30 seconds
-  after the signal. The write was in the saga log, and the next start of LDS completed it.
-- The caller of the write was still waiting for its answer. It lost its connection 11 seconds after the signal.
-  LDS logged both lines and `Pool did not terminate`, and ended 41 seconds after the signal, while the write was
-  still held up. The next start of LDS completed the write.
+A stop takes longer than the first wait when a write is held up, for example by a lock in the store of the
+documents. LDS then waits 10 seconds for the requests, when the caller of the write waits for its answer, 10 for
+the running sagas, and 10 for the threads of the sagas, which it then interrupts and gives one second more: about
+half a minute, after which it goes on stopping whether or not the write has ended. A write that did not end stays
+in the saga log, and with the saga log in PostgreSQL the next start of LDS completes it (see [Writes that fail,
+crashes and recovery](#writes-that-fail-crashes-and-recovery)).
 
 A process that is ended with `kill -9`, or a machine that loses its power, stops nothing in order. In the runs the exit
 code was then 137. [Writes that fail, crashes and recovery](#writes-that-fail-crashes-and-recovery) tells what happens
@@ -489,6 +498,7 @@ What to look for:
 |---|---|---|
 | `Server started in ...ms..` | INFO | LDS has started and answers. |
 | `... initialization attempt # 2`, and higher numbers | INFO | LDS waits at start for the store of the documents, the saga log or the transaction log. |
+| `... could not be made, tried again: ...` | INFO | A try at start failed, with its cause, and is made again until the wait is over. |
 | `A write of /ns/Company/down1 failed` | ERROR | A write failed and was answered `500`. The stack trace after the line has the cause. |
 | `UT005071: Undertow request failed HttpServerExchange{ PUT /ns/Company/down1}` | ERROR | A request failed before LDS could answer it, such as a write that got no saga log, and was answered `500`. The stack trace after the line has the cause. |
 | `Observed Saga failure during execution. Saga-name: "...", executionId: "..."` | ERROR | A write failed. The id is the `saga-execution-id` of the write. The line comes again each time the write is tried again and fails. |
@@ -515,26 +525,24 @@ What to look for:
 | `Deleted unused empty saga-log: ...` | INFO | LDS removed a saga log of an LDS that is not running; see [Several LDS on one saga log](#several-lds-on-one-saga-log). |
 | `ShutdownHook triggered..`, then `Leaving.. Bye!` | WARN, INFO | LDS was told to stop, and has stopped in order. |
 | `... did not stop cleanly` | ERROR | A part of LDS failed to stop. The parts after it were stopped all the same. |
-| `Pool did not terminate` | ERROR | While LDS stops: a set of threads, of the sagas or of recovery, had not ended 20 seconds after it was told to. LDS goes on stopping. |
+| `... still had work after PT10S; it is interrupted` | WARN | While LDS stops: a set of threads, of the sagas, of recovery or of a rebuild of the search index, was still busy when its wait ran out, and is interrupted. |
+| `The threads of ... had not ended PT1S after they were interrupted` | ERROR | While LDS stops: those threads had not ended a second after they were interrupted. LDS goes on stopping. |
+| `LDS was asked to end while it started: ...` | INFO | LDS was told to stop while it waited for an engine at start. What it had made is stopped. |
 
 The log can hold what the callers send. Two keys make LDS log much more: `http.request.dump` logs every request with its
 headers, the header `Authorization` included, and `neo4j.cypher.show` logs every statement sent to Neo4j, with
 the values of the documents in it. [Configuration](configuration.md) has both.
 
-In some runs the JVM printed four lines on standard error that start with `WARNING:` and name
-`sun.misc.Unsafe::invokeCleaner` and a class of Undertow, the HTTP library of LDS. LDS went on answering.
+Undertow, the HTTP library of LDS, frees its buffers with `sun.misc.Unsafe::invokeCleaner`. In some runs on the
+JDK the JVM warned of that, in four lines on standard error that start with `WARNING:`, and LDS went on answering.
+The images start `java` with `--sun-misc-unsafe-memory-access=allow`, which allows that use, so the JVM does not
+warn of it there; the option can be given to a `java` that starts LDS outside an image too.
 
 ## What is stored where
 
 ### The documents
 
 **In memory** (`persistence.provider=mem`). Nothing is stored. The documents are gone when LDS stops.
-
-Not finished: the memory provider has known faults. One of them stops every read and write of documents;
-`/health/ready` then answers that the store is down, while `/ping` and `/health/alive` still answer `200`:
-[the GraphQL API](graphql-api.md#reverse-links) tells which query does it. The
-others are said where a caller meets them, in [the REST API](rest-api.md) and
-[the GraphQL API](graphql-api.md), each with the words "the memory provider".
 
 **In PostgreSQL** (`persistence.provider=postgres`).
 
@@ -595,8 +603,10 @@ the saga log here as well, though no connection is opened: more than 39 saga log
 **In PostgreSQL** (`txlog.rawdata.provider=postgres`).
 
 - The database must be there. LDS does not make it.
-- At start LDS makes three tables when they are missing: `rawdata_message`, `rawdata_content` and
-  `rawdata_metadata`.
+- At start LDS makes two tables when they are missing, in the schema `public` (`txlog.config.postgres.schema`):
+  `rawdata_topic`, the list of the transaction logs (the topics), and `rawdata_probe`. A topic gets three tables
+  of its own when it is first written: `rawdata_<n>_message`, `rawdata_<n>_content` and `rawdata_<n>_metadata`,
+  where `<n>` is its number in `rawdata_topic`.
 - Every write adds one entry. Its id is the `saga-execution-id` that the caller got. It holds the whole document as it
   is after the write, and the method, the namespace, the entity type, the id, the valid time of the version and the
   `source` and `sourceId` of the request. The entry of a delete of a document has no document.
@@ -607,6 +617,22 @@ the saga log here as well, though no connection is opened: more than 39 saga log
 
 Not finished: LDS reads the transaction log back for one thing only, `GET /source/{source}` of
 [the REST API](rest-api.md#sources-and-the-transaction-log). Nothing in LDS builds the documents again from it.
+
+#### A transaction log written by an earlier LDS
+
+An earlier LDS kept the transaction log in PostgreSQL in three tables that every topic shared: `rawdata_message`,
+`rawdata_content` and `rawdata_metadata`. LDS does not read them, and does not start on a database that has them:
+it tries again until `txlog.rawdata.provider.initialization.max-wait-seconds` is over, and ends with
+`io.descoped.rawdata.api.RawdataException: PostgreSQL schema 'public' holds topics written by 3.1 (...), which this
+version does not read; stop every 3.1 client and start one client with postgres.migrate-3.1=true to move them`.
+
+To move them, stop every LDS that writes the transaction log, and start one LDS with
+`txlog.config.postgres.migrate-3.1=true` (the variable `LDS_TXLOG_CONFIG_POSTGRES_MIGRATE_3_1=true`). At its start
+it renames the three tables to `rawdata_v31_message`, `rawdata_v31_content` and `rawdata_v31_metadata`, copies each
+topic into tables of its own, with its entries in the same order, and then starts as usual. A move that stopped
+part of the way goes on at the next start with the key. Once the move is done, a start needs nothing of it, with the
+key or without it, and the other LDS can be started. The renamed tables are not dropped; drop them by hand when they
+are no longer wanted.
 
 ### The search index
 
@@ -622,6 +648,9 @@ Not finished: LDS reads the transaction log back for one thing only, `GET /sourc
   `search.index.commit-within` milliseconds, 1000 as LDS comes. In four runs, with the documents in PostgreSQL, a
   search found a write 1.25 to 1.5 seconds after the write was answered. A write sent with `searchable=true` is
   answered when search finds it; see [the REST API](rest-api.md#when-search-finds-a-write-searchable).
+- An update of a version that the store does not have, as after the store was restored from a backup taken before
+  that version, is not sent: the store would give the version before it. The log says `Storage does not have the
+  version ... only versions before it: it is not sent to the search index`, at the level `WARN`.
 - When Solr does not take an update, it stays in the index queue and is sent again after one second, then after
   twice as long each time, a minute at most. No update is lost that way. The log says so at each attempt; see
   [When an engine is away while LDS runs](#when-an-engine-is-away-while-lds-runs).

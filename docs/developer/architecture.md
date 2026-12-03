@@ -113,9 +113,8 @@ flowchart BT
   queue in PostgreSQL, and the saga log and the transaction log in PostgreSQL (`sagalog-postgres`,
   `rawdata-client-provider-postgres`).
 
-So the code of core names no provider but a search index in memory for its own tests (`TestSearchIndex`), and a
-provider exports no package. The server module is the one place where core and the providers meet, and they meet on
-the class path, not in code.
+So the code of core names no provider, and a provider exports no package. The server module is the one place where core
+and the providers meet, and they meet on the class path, not in code.
 
 Core uses these libraries as they are: Undertow for HTTP, graphql-java for GraphQL,
 `com.networknt:json-schema-validator` for validation, Cantara distributed saga (`no.cantara.saga`) for the sagas and
@@ -125,8 +124,7 @@ the saga log ([the saga engine](saga.md)), `io.descoped.rawdata` for the transac
 
 ### The packages of core
 
-Core's packages are under `io.descoped.lds.core`, `io.descoped.lds.graphql` and `io.descoped.lds.test`. Each has a
-document:
+Core's packages are under `io.descoped.lds.core` and `io.descoped.lds.graphql`. Each has a document:
 
 | Package | What it holds | Document |
 |---|---|---|
@@ -136,14 +134,14 @@ document:
 | `core.saga`, `core.txlog` | The sagas, their coordinator and recovery, and the transaction log. | [The write path](core-write-path.md), [the saga engine](saga.md) |
 | `core.persistence` | How the store is found, the steps of a saga that write it, and the threads it is read on (`StoreReads`). | [The application](core-application.md), [the write path](core-write-path.md) |
 | `core.schema`, `core.specification`, `core.validation` | The JSON Schema of each entity type, the specification, and the validation of a document. | [The model](core-model.md) |
-| `core.search` | How the search index and the index queue are found, the worker, the rebuild, the steps of a saga that add to the queue, and a search index in memory for the tests of core (`TestSearchIndex`, `SimpleSearchIndex`). | [Search](search.md) |
-| `core.utils` | The time of a request, the wait between tries at start, and reading a file. | [The application](core-application.md) |
+| `core.search` | How the search index and the index queue are found, the worker, the rebuild, and the steps of a saga that add to the queue. | [Search](search.md) |
+| `core.utils` | The time of a request, the tries at start (`StartAttempts`), and reading a file. | [The application](core-application.md) |
 | `graphql` and its packages | The GraphQL request, the schema builder and its visitors, and the fetchers. `graphql.jsonschema` writes the JSON Schema of a GraphQL schema. | [GraphQL](core-graphql.md), [the model](core-model.md) |
-| `io.descoped.lds.test.server` | An empty interface, so that the package exists in the main code and the module descriptor can export it. | [The application](core-application.md#the-module-descriptor) |
 
 ## The subsystems of a running LDS
 
-`Server.main` builds the configuration and calls `UndertowApplication.initializeUndertowApplication`. It makes the
+`Server.main` builds the configuration, gives the JVM its shutdown hook and calls
+`UndertowApplication.initializeUndertowApplication`. It makes the
 parts in a fixed order, gives each part the ones made before it, and adds each that holds threads, connections or
 clients as a [lifecycle](../glossary.md#lifecycle) to the application's `Lifecycles`. The model is read first, and a
 model with no entity type, or a name past its limit, stops the start before anything is made.
@@ -444,18 +442,21 @@ the reverse order, so a subsystem stops before what it needs. Stopped, LDS:
 
 1. answers every new request 503, waits at most 10 seconds for the requests being handled, and stops the HTTP
    server; then the readiness checks;
-2. stops the recovery of sagas, waits at most 10 seconds for the running sagas, then shuts down the saga thread pool,
-   the observer and the transaction log;
+2. stops the recovery of sagas, waits at most 10 seconds for the running sagas, then shuts down the saga thread pool
+   (the sagas that wait in its queue fail), the observer and the transaction log;
 3. with search, stops the rebuild, the worker of the index queue, the queue and the search index;
 4. shuts down the saga log pool, the threads the store is read on, and the store.
 
-A subsystem that fails to stop is logged, and the rest are stopped all the same. A start that fails part of the way
-stops what was made. A subsystem that cannot be made logs `LDS could not be made; what was made is stopped`; one that
-cannot start (an HTTP server that cannot listen on its address) fails with `<name> could not start`. Either way the
+Each part waits at most the time of the stop (10 seconds unless it is given another); a pool of threads whose work has
+not completed by then is interrupted, and its threads get a second to end. A stop on a thread that is interrupted does
+not wait. A subsystem that fails to stop is logged, and the rest are stopped all the same. A start that fails part of
+the way stops what was made. A subsystem that cannot be made logs `LDS could not be made; what was made is stopped`; one
+that cannot start (an HTTP server that cannot listen on its address) fails with `<name> could not start`. Either way the
 process ends with exit code 1.
 `Server` has a `Lifecycles` of its own for the process: RxJava's shared schedulers, then LDS, which uses them, so LDS
-stops first. The signal of `docker stop` reaches the JVM, the shutdown hook stops the process in order, and the
-container ends with exit code 143. `ApplicationStopTest` holds the order. [The application](core-application.md#stop)
+stops first. The signal of `docker stop` reaches the JVM, and the shutdown hook, given before anything is made, has
+the main thread stop the process in order, also while LDS is still being made; the container ends with exit code
+143. `ApplicationStopTest` holds the order. [The application](core-application.md#stop)
 has the detail.
 
 ### The saga of a write
@@ -648,7 +649,9 @@ Core finds its stores as services (`java.util.ServiceLoader`), each by a name in
 A provider is registered in two places: `provides` in its `module-info.java`, and a file in `META-INF/services` that
 names the class (`MemoryInitializer` for the memory provider). LDS runs on the class path, so the file is the one that
 is read. The store, the saga log and the transaction log are tried again at start, with a random wait between tries,
-for the time their `*.initialization.max-wait-seconds` give.
+for the time their `*.initialization.max-wait-seconds` give (`StartAttempts`); the index queue in PostgreSQL waits
+for its database as long as the transaction log. A fault of the configuration that no later try mends (a value that
+is refused, a provider that is not there) ends the start at once.
 
 Every provider of persistence must pass the same suite, `PersistenceIntegrationTest`, against the real engine. A new
 provider is a new module that depends on the API, registers its service and extends the suite. Core does not change.
@@ -758,8 +761,6 @@ Not finished: these are the large items that LDS does not have yet. Every docume
   [the write path](core-write-path.md).
 - **No provider reads the delete policy** that core passes (`FAIL_IF_INCOMING_LINKS`):
   [the persistence interface](persistence-api.md).
-- **A single field of an embedded type** of a GraphQL schema gets no content in the JSON Schema, so it is not
-  validated inside: [the model](core-model.md).
 - **The memory provider has known faults**: [the memory provider](persistence-memory.md).
 - **Modules still override the lint or the Javadoc rule**, and 12 tests of core are disabled: [the build](build.md).
 

@@ -23,7 +23,7 @@ not store anything itself. Storing is done by the saga ([the write path](core-wr
 
 The packages are `io.descoped.lds.core.controller`, `io.descoped.lds.core.domain` and
 `io.descoped.lds.core.validation`. The module does not export them (`module-info.java` exports
-`io.descoped.lds.core`, `io.descoped.lds.core.lifecycle` and `io.descoped.lds.test.server` only).
+`io.descoped.lds.core` and `io.descoped.lds.core.lifecycle` only).
 
 ## Layout
 
@@ -31,7 +31,7 @@ The packages are `io.descoped.lds.core.controller`, `io.descoped.lds.core.domain
 |---|---|
 | `NamespaceController` (`core.controller`) | The way in for every path that is not a fixed one: the namespace, `?schema` on it, `/source/...`. Holds the one `DocumentLocks` of the application. |
 | `DataController` (`core.controller`) | Moves the request to a worker thread, reads the time of the request, builds the `ResourceContext`, takes the lock of the document for a write, and picks the handler. |
-| `ResourceContext` (`domain.resource`) | The request path, checked against the model: the namespace, a chain of `ResourceElement` and the time. Says which kind of resource the path is, and checks an id (`whatIsWrongWithId`). Also walks a document along the chain (`subTree`, `referenceToExists`, `navigateAndCreateJson`). |
+| `ResourceContext` (`domain.resource`) | The request path, checked against the model: the namespace, a chain of `ResourceElement` and the time. Says which kind of resource the path is, and checks an id (`whatIsWrongWithId`). Also walks a document along the chain (`subTree`, `referenceToExists`, `navigateAndCreateJson`, `removeFrom`). |
 | `ResourceElement` (`domain.resource`) | One step of the path: the name, the element of the specification it is, an id (of the document for the first step, the link `/Entity/id` for the last step of a reference) and the next step. |
 | `ResourceException` (`domain.resource`) | A path that the model does not have, or an id LDS does not take. Its message is the body of the 400 answer. |
 | `ManagedResourceHandler` (`domain.managed`) | The whole document: read one, read all of an entity type, read the versions, write, delete, and give out the JSON Schema of the entity type. |
@@ -128,9 +128,8 @@ version there.
 microsecond after the turn before it when the clock has not moved on since or has gone back. The turns of every
 document of the process share this one clock, so the version of a write comes after the version of the write before
 it. When the clock is more than a second behind the last turn, a WARN says so once, and an INFO when it has caught
-up. The memory and the PostgreSQL providers keep a version to the millisecond
-([memory](persistence-memory.md#not-finished), [PostgreSQL](persistence-postgres.md#versions)), so with them two
-writes without `timestamp` to one document within one millisecond make one version: the later replaces the earlier.
+up. Every store keeps that microsecond: the memory and the PostgreSQL providers keep a version to the microsecond,
+Neo4j the whole instant, so two writes without `timestamp` to one document make two versions.
 
 ### The path
 
@@ -193,7 +192,7 @@ after the null fields are removed):
 
 | What | The text of the 400 |
 |---|---|
-| the path of a value as the stores keep it (`$`, `.` and the name of each field, `[]` for each array) longer than 1024 bytes (`PATH_BYTES`) | `The path of a value is at most 1024 bytes in UTF-8: <the path, its first 80 characters and ...>` |
+| the path of a value as the stores keep it (`$`, `.` and the name of each field, with `\` before each `.`, `[`, `]` and `\` in a name, `[]` for each array) longer than 1024 bytes (`PATH_BYTES`) | `The path of a value is at most 1024 bytes in UTF-8: <the path, its first 80 characters and ...>` |
 | a value in more than 32 arrays (`ARRAY_LEVELS`) | `A value is in at most 32 arrays: <the path>` |
 
 The namespace (64 bytes) and the names of the entity types (128 bytes) are checked at start
@@ -242,7 +241,7 @@ The examples below were run against LDS in memory with the example model
 |---|---|---|
 | GET, no id, `?schema` | `SchemaRepository.getJsonSchema().getSchemaJson(entity)` | 200, the JSON Schema of the entity |
 | GET, no id | `readDocuments` at the time, unbounded. Deleted documents are left out. | 200, an array of documents in the order of their ids, `[]` when there are none |
-| GET, id, `?timeline` | `readDocumentVersions`, unbounded. The time of the request is not used. | 200, an array of `{"version": ..., "document": ...}`, oldest first; 404 when there is no version |
+| GET, id, `?timeline` | `readDocumentVersions`, unbounded. The time of the request is not used. | 200, an array of `{"version": ..., "document": ...}`, oldest first, and `{"version": ..., "deleted": true}` for a deletion; 404 when there is no version |
 | GET, id | `readDocument` at the time | 200, the document; 404 when there is none at that time or it is deleted |
 | PUT or POST | See [A write](#a-write). The body is the whole document. | 201 `{"saga-execution-id":"..."}` |
 | DELETE | The saga `Delete managed resource`. The store marks the document deleted from the time. | 204 when the write waited for its saga, else 202 `{"saga-execution-id":"..."}` |
@@ -285,8 +284,10 @@ Content-Type: application/json; charset=utf-8
 `born` was `null`, and is not there: see [A null is a field that is not there](#a-null-is-a-field-that-is-not-there).
 
 A DELETE does not look for the document first. A DELETE of a document that does not exist is answered 204 as
-well, and the store gets a deleted version, a [tombstone](../glossary.md#tombstone), at that time. With the memory
-provider the timeline shows a tombstone as `{"version":"2020-01-01T00:00Z[Etc/UTC]","document":{}}`.
+well, and the store gets a deleted version, a [tombstone](../glossary.md#tombstone), at that time. The timeline
+shows a tombstone with `"deleted": true` and no document, as every store gives it (`JsonDocument.deleted()`), so it
+is not taken for a version that is an empty document:
+`{"version":"2022-01-01T00:00Z[Etc/UTC]","deleted":true}`.
 
 ### Embedded: a part of a document
 
@@ -298,7 +299,7 @@ answered 404 when there is no document.
 |---|---|---|
 | GET | `ResourceContext.subTree` walks the document along the chain. | 200. An object or an array as it is. A simple value inside an array: `["Ola"]`. A part the document does not have: `[null]`. |
 | PUT or POST | The body is the new value of the part. `mergeJson` sets it in the document; `navigateAndCreateJson` makes the objects on the way that the document does not have. The null fields are removed, the limits checked, and the whole document is validated, then written with the saga `Create or update managed resource`. | 200 `{"saga-execution-id":"..."}`; 400 or 415 when the body cannot be read (`BodyException`, as for the managed PUT); 400 when the document goes past the limits or is not valid; 404 |
-| DELETE | The field is removed from the document and the document is written. It is not validated. | 200 `{"saga-execution-id":"..."}`; 404 |
+| DELETE | `ResourceContext.removeFrom` removes the field from the document, and the document is written. A step of the path the document does not have is not made: there is then nothing to remove, and the document is written as it is. It is not validated. | 200 `{"saga-execution-id":"..."}`; 404 |
 
 The body `null` removes the part, as a field that is `null` in a document is not there:
 `PUT /ns/Person/ola/born` with `null` wrote a version without `born`, and `GET /ns/Person/ola/born` at that time
@@ -581,9 +582,9 @@ The tests are in `linked-data-store-core/src/test/java/io/descoped/lds/core`.
 | `domain/resource/ResourceContextTest` | Which kind a path is, for single links and arrays of links, at three depths; `navigateAndCreateJson` on an empty, a filled and a partly filled document. Its specification is built in the test (`SpecificationBuilder`). |
 | `domain/resource/ResourceGraphqlContextTest` | The paths that are refused. It checks that a `ResourceException` is thrown, not its text. |
 | `domain/resource/ResourceIdTest` | An id decoded once (`+`, `%25`, `%2B`, UTF-8), and the ids that are refused, with their texts: a bad escape, a `/`, a control character, half of a character, more than 1024 bytes; the same for the id of a link. |
-| `domain/managed/ManagedResourceHandlerTest` | PUT and GET, DELETE (204, and 400 without an id), 404, `?schema`, the answer to a document that is not valid, a body that is not JSON (400) and another content type (415), ids with `+`, `%` and path parameters over HTTP and the ids that are refused, `?timeline`. |
+| `domain/managed/ManagedResourceHandlerTest` | PUT and GET, DELETE (204, and 400 without an id), 404, `?schema`, the answer to a document that is not valid, a body that is not JSON (400) and another content type (415), ids with `+`, `%` and path parameters over HTTP and the ids that are refused, `?timeline`, a deletion in it as `"deleted": true` with no document. |
 | `domain/managed/ManagedTimeBasedVersioningTest` | Three versions read at five times; a `timestamp` that cannot be read is 400. |
-| `domain/embedded/EmbeddedResourceHandlerTest` | GET of an array and of a missing part (`[null]`), PUT and DELETE of an object and an array, also two levels down, an empty body and one that is not JSON (400, nothing written), a part that takes the document over the limits (400, nothing written), a part written before it is answered when `sync` is not given, with a null field in it left out, and a part written as `null` removed. |
+| `domain/embedded/EmbeddedResourceHandlerTest` | GET of an array and of a missing part (`[null]`), PUT and DELETE of an object and an array, also two levels down, an empty body and one that is not JSON (400, nothing written), a part that takes the document over the limits (400, nothing written), a part written before it is answered when `sync` is not given, with a null field in it left out, and a part written as `null` removed. A DELETE of a part under an object the document does not have adds nothing. |
 | `domain/reference/ReferenceResourceHandlerTest` | GET, PUT and DELETE of single links and links in arrays, PUT on a missing and on a deleted document (404), DELETE sent twice, a link to an entity type the field may not link to (400). |
 | `domain/reference/ReferenceJsonHelperTest` | Adding, changing and removing a link in a document, without a server. |
 | `domain/BodyParserTest` | JSON; an empty body, a body that is not JSON (400, with the texts) and another content type (415); that a MessagePack body is refused. |
@@ -625,13 +626,6 @@ Not finished: a path does not go into the elements of an array. `ResourceContext
 parent of the last step is not an object. A part of an object that is an element of an array has no address:
 `/ns/Company/big/about/languageText` is answered `Not a valid path element: "languageText"`.
 
-Not finished: with a model from a GraphQL schema, a field whose type is another object type (not a list) has no
-content in the JSON Schema LDS writes: `"address":{"displayName":""}`. Such a field has no properties in the
-specification either. So `/ns/Person/ola/address/city` is answered `Not a valid path element: "city"`, the
-content of `address` is not validated, and a link inside it is not known. The cause is where the JSON Schema is
-written from the GraphQL schema, not in this part. With JSON Schema files that describe the object in place, the
-same path works.
-
 Not finished: a MessagePack body is never read. The body reaches `BodyParser` as a text, and MessagePack is not
 text: the `MessagePackMapper` throws `UnsupportedOperationException`, and the answer is 400 `The body cannot be
 read: Cannot create parser for character-based (not byte-based) source. Send the body as JSON, with Content-Type:
@@ -642,10 +636,9 @@ Not finished: the status of a managed PUT is 201 whether or not the document exi
 with a saga id whether or not it waited. A reference DELETE and PUT answer 200 with or without a body.
 
 Not finished: the embedded DELETE and the reference PUT and DELETE write the document without validating it. An
-embedded DELETE of a field the schema requires is written. An embedded DELETE also writes a version when the
-field was not there, and makes the objects on the way that the document does not have. With the JSON Schema
-files of the tests as the model, `DELETE /ns/provisionagreement/d1/address/street` on a document without
-`address` wrote a version with `"address":{}`, which that schema does not allow.
+embedded DELETE of a field the schema requires is written: with the example model, `DELETE /ns/Person/kari/name`
+wrote the version `{}`. An embedded DELETE also writes a version when the field was not there, the same document
+again.
 
 Not finished: the validator does not check a link field inside an object that is an element of an array
 ([the model](core-model.md#not-finished-and-known-to-be-wrong)).

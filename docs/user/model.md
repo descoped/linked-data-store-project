@@ -41,7 +41,7 @@ A model is written in one of two forms. LDS uses one of them, never both.
 | How it is written | one file | one file for each entity type |
 | [The GraphQL API](graphql-api.md), with reverse links and search | yes | no |
 | A text, `true` or `false`, a number, a date, a time of day, a date-time, a name of an enum | checked | checked |
-| A single embedded object, such as the cover of a book | not checked | checked |
+| An embedded object, such as the cover of a book, alone or in a list | checked | checked |
 | `null` as the value of a field | written as if the field were left out | written as if the field were left out |
 | Limits, such as the shortest text or the smallest number | cannot be said | checked |
 | A field the model does not have | accepted | refused when the schema says so |
@@ -121,9 +121,6 @@ A model must have at least one entity type. With `LDS_GRAPHQL_SCHEMA=` alone, `s
 `schemas`; when that folder has no file whose name ends in `.json`, LDS ends at once with
 `java.lang.IllegalStateException: The model schemas has no entity type`.
 
-Not finished: the parts of `specification.schema` are not trimmed. A space after a comma makes the next path
-start with a space, and LDS ends at start with `Unable to find resource:` and that path.
-
 ### In a container
 
 In the image LDS is started in the directory `/lds`, so it reads its model from `/lds/schemas`. Mount a folder of
@@ -179,7 +176,7 @@ HTTP/1.1 200 OK
           "type": "array",
           "items": {"$ref": "#/$defs/Chapter"}
         },
-        "cover": {"displayName": ""},
+        "cover": {"displayName": "", "$ref": "#/$defs/Cover"},
         "inPrint": {"type": "boolean", "displayName": ""},
         "keywords": {
           "type": "array",
@@ -246,9 +243,10 @@ HTTP/1.1 200 OK
 }
 ```
 
-`cover` has no `type`: LDS does not check it. `displayName` is not a keyword of JSON Schema. It is a name
-to show to people and says nothing about what is valid. From a GraphQL schema LDS writes it on an entity type that has a
-description, as the first line of that description, and on every field, always empty.
+`cover` refers to the definition `Cover`, as the items of `chapters` refer to `Chapter`, and is checked by it.
+`displayName` is not a keyword of JSON Schema. It is a name to show to people and says nothing about what is valid.
+From a GraphQL schema LDS writes it on an entity type that has a description, as the first line of that description,
+and on every field, always empty.
 
 With JSON Schema files as the model, the answer is the file of the entity type as it is, without white space.
 
@@ -475,7 +473,7 @@ another value there.
 | an enum, a type that lists names: `state: State` | one of the names of the enum, as a text: `"PUBLISHED"` | yes |
 | a list of a scalar: `[String]`, `[Int]`, `[DateTime]` | an array whose items are values of that scalar | yes |
 | a list of an embedded type: `chapters: [Chapter]` | an array of objects | yes, each object by the fields of the embedded type |
-| an embedded type, single: `cover: Cover` | anything | no |
+| an embedded type, single: `cover: Cover` | an object | yes, by the fields of the embedded type |
 | an entity type with `@link` | a link | yes: see below |
 | `!` after the type: `title: String!` | the field must be in the document | yes |
 
@@ -489,10 +487,8 @@ out, and a field with `!` that is `null` is refused as missing:
 
 A document may have fields that the model does not have. LDS stores them and gives them back.
 
-Not finished: an `ID` field and a single field of an embedded type are not checked: nothing inside the embedded
-object is, and the field may hold any value. GraphQL gives an object in an `ID` field back as a text:
-`"id": {"x": 1}` came back as `"{x=1}"`. A list of embedded objects is checked. This document was written,
-and read back as it was:
+An embedded object is checked by the fields of its embedded type, whether the field holds one or a list of them.
+This document is refused:
 
 ```sh
 curl -i -X PUT 'http://localhost:9090/ns/Book/spring?sync=true' \
@@ -504,13 +500,18 @@ curl -i -X PUT 'http://localhost:9090/ns/Book/spring?sync=true' \
      }'
 ```
 
-```http
-HTTP/1.1 201 Created
+```
+HTTP/1.1 400 Bad Request
 
-{"saga-execution-id": "01a20fea-0f43-79d9-9cca-5da7eebc19e6"}
+Schema validation error: [$.cover: string found, object expected]
 ```
 
-A cover written as `{}`, which has no `colour`, as `{"colour": 7}`, or as `[1, 2]`, was written in the same way.
+A cover written as `{}` is refused with `[$.cover: required property 'colour' not found]`, as `{"colour": 7}` with
+`[$.cover.colour: integer found, string expected]`, and as `[1, 2]` with `[$.cover: array found, object expected]`.
+A field of a single embedded object is a part of the document: `GET /ns/Book/winter/cover/colour` reads it.
+
+Not finished: an `ID` field is not checked, and may hold any value. GraphQL gives an object in an `ID` field back as
+a text: `"id": {"x": 1}` came back as `"{x=1}"`.
 
 ### Links
 
@@ -607,14 +608,11 @@ the names of the fields, not in the order of the file.
 
 | In the model | What LDS does today |
 |---|---|
-| A single field of an embedded type: `cover: Cover` | The value is not checked. The part can be read as a whole at `/ns/Book/winter/cover`. A field of it cannot be addressed: `GET /ns/Book/winter/cover/colour` is answered `400` with `Not a valid path element: "colour"`. |
 | Two fields of one type with the same list type: `a: [String]` and `b: [String]` | Only the first is a list. `b` must be a single text: `"b":["x"]` is refused with `$.b: array found, string expected`. With two lists of one embedded type, the second is not checked at all. Lists with `@link` are not touched by this. |
 | Two fields of one type with the same enum: `earlier: State` and `state: State!` | Only the first is checked. `state` takes any value, and must still be in the document, by its `!`. |
-| A list of an enum: `states: [State]` | When no field of that enum comes before it, it must be one name of the enum, and an array is refused. When one does, any array is accepted. |
 | A list of lists: `[[String]]` | Read as `[String]`. |
 | A field whose type is an entity, without `@link`: `owner: Author` | Read as a link: an object there is refused with `$.owner: object found, string expected`. Write `@link` on every field whose type is an entity or a union of entities, unless the values of the entity are to be held in the document (the next row). |
 | A list of an entity without `@link`, when that entity has a link: `support: [Support]` with `technical: [Contact] @link` in `Support` | The values of a `Support` are held in the document as an embedded object, as [Concepts](concepts.md#what-a-field-holds) tells. The field holds one object: a list is refused with `$.support: array found, object expected`. Each list field of `Support` is read as a list of links, also `[String]`; its other fields are not checked. The GraphQL API answers the field with `null` and `type mismatch error, expected type LIST`. A list of an entity that has no link is read as a list of links. |
-| A `!` inside a list of links: `works: [Book!]! @link` | When the entity linked to has a link field itself, the field is no list of links: an array is refused with `$.works: array found, object expected`. Write `[Book] @link` or `[Book]! @link`. |
 | `@link` on a field whose type is an embedded type: `cover: Cover @link` | Not refused. The field must then hold a text of the form `/Cover/id`, which points at nothing. |
 | A field whose type is an interface: `known: Labelled` | The field is not checked, and the fields of the interface become fields of the entity. With `interface Labelled { label: String! }` every document of the entity must have a field `label`. |
 | A field with an argument that has `!`: `title(upper: Boolean!): String` | The field must be in every document, as if it had `!` itself. |
@@ -660,13 +658,14 @@ With JSON Schema files as the model LDS has no GraphQL API: a request to `/graph
 - A folder in `specification.schema` gives every file in it whose name ends in `.json`, in any letter case
   (`.JSON` too). Other files are skipped.
   Folders inside it are not read.
-- A file can be named itself: `LDS_SPECIFICATION_SCHEMA=/models/Author.json,/models/Publisher.json`, with no
-  space after the comma. Its name must end in `.json`.
+- A file can be named itself: `LDS_SPECIFICATION_SCHEMA=/models/Author.json,/models/Publisher.json`. Spaces around
+  a comma are left out. Its name must end in `.json`.
 
 ### The form of a file
 
 A file is a JSON Schema 2020-12. It has `$defs` with one definition for the entity type, and at its root a `$ref`
-that points at that definition. The definition has the same name as the file. This is `Author.json`:
+that points at that definition. The definition has the same name as the file. A file without a `$ref` at its root is
+refused at start ([Files that LDS refuses at start](#files-that-lds-refuses-at-start)). This is `Author.json`:
 
 ```json
 {
@@ -822,7 +821,7 @@ What to know about the form:
   checked when a document is written. These keywords were tried: `type` (one name or a list of names),
   `required`, `enum`, `minLength`, `minimum`, `format` (`date-time`, `date`, `time`, `email`), `items`, `$ref`,
   `anyOf` and `additionalProperties`.
-- A single part written with `$ref` is checked, and so are the links in it. This differs from a GraphQL schema.
+- A single part written with `$ref` is checked, and so are the links in it, as with a GraphQL schema.
 - A field whose value is `null` is written as if it were left out, whatever the schema says of it: the book above
   is read back without `publisher`, and `"rights": null` is accepted though `rights` is a text
   ([What LDS checks when a document is written](#what-lds-checks-when-a-document-is-written)).
@@ -865,6 +864,7 @@ LDS ends at start, with the reason in its log in a line that starts with `Except
 
 | The file | Message |
 |---|---|
+| No `$ref` at the root: only `$defs`, or a schema with `type` and `properties` at the root | `java.lang.IllegalArgumentException: The JSON Schema file /models/T.json has no "$ref" at its root. It names the definition of the entity type T: "$ref": "#/$defs/T"` |
 | `$schema` names another draft | `java.lang.IllegalArgumentException: The JSON Schema of Old says it is "http://json-schema.org/draft-04/schema#". LDS reads JSON Schema 2020-12: https://json-schema.org/draft/2020-12/schema` |
 | `definitions` at the root | `java.lang.IllegalArgumentException: The JSON Schema of Old has "definitions", which is the keyword of an earlier draft. In JSON Schema 2020-12 it is "$defs".` |
 | A `$ref` in a definition to a definition that is not there | `java.lang.IllegalStateException: Referenced definition does not exist: #/$defs/Missing` |
@@ -879,14 +879,12 @@ LDS ends at start, with the reason in its log in a line that starts with `Except
 
 ### Files that are not refused and do not work
 
-Not finished: LDS does not check at start that a file can be used. With each of these files LDS starts, and
+Not finished: LDS does not check at start that every file can be used. With each of these files LDS starts, and
 `GET /ns?schema` lists the entity type.
 
 | The file | What happens |
 |---|---|
-| No `$defs`: a schema with `type` and `properties` at its root | Every request to the entity type is answered `400` with `Not a managed resource name: "T"`. |
-| The definition has another name than the file: `Person.json` with the definition `Human` | The same for `Person`. A write to `/ns/Human/1` is answered `500` with no body. |
-| `$defs`, and no `$ref` at the root | The entity type works, and the JSON Schema of its documents is not checked: `{}` is written although a field is required. Its links are still checked: a link field that holds `"nolink"` is refused with `Not a valid link`. |
+| The definition has another name than the file: `Person.json` with the definition `Human` and `"$ref": "#/$defs/Human"` | Every request to `Person` is answered `400` with `Not a managed resource name: "Person"`. A write to `/ns/Human/1` is answered `500` with no body. |
 | Two files that each have a definition of the same name in `$defs`, with different content | A document is checked by the definition of its own file. Its links are checked by the definition of the file that LDS read first, and the order in which LDS reads the files of a folder is not fixed. Give such definitions the same content in every file. |
 | A file named itself whose name does not end in `.json`: `Firm.schema` | LDS cuts the last five characters of the name. The entity type is `Firm.s`. |
 
@@ -1014,8 +1012,7 @@ that address must be one the field may link to. `PUT /ns/Book/nine/publisher/Aut
 
 Not finished: the links inside the items of a list of embedded objects are not checked, with both forms of model. With
 `chapters: [Chapter]` and a link field `editor` in `Chapter`, a book with
-`"chapters":[{"title":"One","editor":"no link at all"}]` is written. With a GraphQL schema the links in a
-single part are not checked either, as nothing in a single part is.
+`"chapters":[{"title":"One","editor":"no link at all"}]` is written. The links in a single part are checked.
 
 ## What a model cannot say
 
@@ -1030,8 +1027,7 @@ A GraphQL schema as the model cannot say, in addition:
 
 - what a field of the type `ID` must hold: it is not checked;
 - a limit for a value, such as a shortest text or a smallest number;
-- that a document must not have other fields than those of the model;
-- what a single embedded object must look like: only a list of embedded objects is checked.
+- that a document must not have other fields than those of the model.
 
 JSON Schema files can say these things, and with them LDS has no GraphQL API, no reverse links and no search.
 
@@ -1046,8 +1042,7 @@ search index every version of every document, and reads the model to know what i
   by the stems of its words: `nb`, `nn` and `no` (Norwegian), `sv`, `en`, `de` and `fr`, in any case and with or
   without a region, such as `nb-NO`. The code itself is not searched. Every other text is searched word for word.
 - A link is not text: neither is a field with `@link`. Nor is a value of a field whose scalar is `DateTime`, `Date`
-  or `Time`, a number, `true` or `false`. This does not hold in a single embedded object (`cover: Cover`): the model
-  says nothing of its fields, so a link and a date-time in it are searched as text.
+  or `Time`, a number, `true` or `false`, also in an embedded object.
 - An entity type marked `@domain(searchable: false)` has no entries in the search index: search does not find its
   documents.
 

@@ -55,11 +55,10 @@ file is read as UTF-8.
   In a variable and in a system property a backslash is written once.
 - Spaces at the end of a line belong to the value. With a space after `persistence.provider=mem`, LDS does not
   start and prints `No persistence providers found for providerId: mem` with the space at its end. A number
-  and a truth value are read without the spaces around them, except in five keys that are read as they are
-  written: with a space after it, a number in `postgres.driver.port` or `persistence.fragment.capacity` stops the
-  start when the wait of the documents is over, one in `txlog.config.postgres.driver.port` stops it at once when
-  search is on, and `true` in `neo4j.cypher.show` or `sagalog.config.postgres.driver.tcp-keep-alive` is read as
-  `false`.
+  and a truth value are read without the spaces around them, except in four keys that are read as they are
+  written: with a space after it, a number in `persistence.fragment.capacity` stops the start at once, and so does
+  one in `txlog.config.postgres.driver.port` when search is on, and `true` in `neo4j.cypher.show` or
+  `sagalog.config.postgres.driver.tcp-keep-alive` is read as `false`.
 - LDS does not tell about a key it does not know in a file. A key that is spelled wrong in a file changes nothing and
   gives no message. A variable that is spelled wrong stops the start; see [A variable or a system property sets only a
   key that a file has](#a-variable-or-a-system-property-sets-only-a-key-that-a-file-has).
@@ -173,7 +172,7 @@ character as _, or that in upper case (LDS_SERVER_PORT for server.port)
 LDS then ends at once with exit code 1. A system property for a key that no file has is passed over without a
 message.
 
-The built-in defaults have the 62 keys of [The keys](#the-keys), so each of them can be set by a variable. The
+The built-in defaults have the 67 keys of [The keys](#the-keys), so each of them can be set by a variable. The
 [saga log](../glossary.md#saga-log) and the [transaction log](../glossary.md#transaction-log) read some more keys,
 listed in [Keys that no file has](#keys-that-no-file-has). Such a key is first written in
 `conf/application.properties`. After that a variable can set it too.
@@ -250,8 +249,9 @@ Four more rules:
 - A truth value is `true` or `false`, in upper or lower case. Any other value stops the start. One key is
   read in another way, `neo4j.cypher.show`; see its row in [The keys](#the-keys).
 - A number is a whole number. Any other value stops the start.
-- A list is separated by commas, with no space after a comma. LDS does not take the spaces away: with the
-  value `GET, PUT` for `http.cors.allow.methods`, the method `PUT` is not allowed.
+- A list is separated by commas. The spaces around an entry are taken away: `GET, PUT` for
+  `http.cors.allow.methods` allows `GET` and `PUT`, and `schemas, more` for `specification.schema` names the
+  folders `schemas` and `more`.
 - A value can be empty: `graphql.schema=` in a file, or `LDS_GRAPHQL_SCHEMA=` as a variable.
 
 ## Choosing where LDS keeps its data
@@ -448,7 +448,7 @@ away.
 
 ## The keys
 
-These are the 62 keys of the built-in defaults, by what they are for. "Default" is the value LDS has when
+These are the 67 keys of the built-in defaults, by what they are for. "Default" is the value LDS has when
 nothing is set. An empty default is written "empty".
 
 ### HTTP
@@ -467,9 +467,7 @@ nothing is set. An empty default is written "empty".
 
 [The REST API](rest-api.md#a-prefix-and-another-namespace) shows LDS under a prefix.
 
-Not finished: two addresses do not follow a prefix other than `/`: the addresses in the answer to `?schema`, and
-`/source/{source}`, which with a transaction log that is kept answers `{"lastSourceId":null}` whatever was
-written, and `500` with `txlog.split.sources=true`.
+Not finished: the addresses in the answer to `?schema` do not follow a prefix other than `/`.
 
 [The REST API](rest-api.md#cors) shows what LDS answers a browser with the five CORS keys, and that a request from
 an origin that is not allowed is still answered and carried out, without the CORS headers.
@@ -502,7 +500,7 @@ The key that adds search to GraphQL, `graphql.search.enabled`, is under [Search]
 |---|---|---|---|
 | `persistence.provider` | `mem` | The [persistence provider](../glossary.md#persistence-provider), which keeps the documents: `mem` (in memory), `postgres` or `neo4j`. | `postgres` |
 | `persistence.initialization.max-wait-seconds` | `60` | How long LDS keeps trying to start the persistence provider. After a try that fails, LDS waits about a second, from half a second to one and a half at random, and tries again, until this many seconds have passed since the first try. `0` is one try. See [An engine that is away](#an-engine-that-is-away). | `120` |
-| `persistence.fragment.capacity` | `8192` | Provider `mem` only: the size in bytes of the pieces a long text is stored in. The text is read back whole. Leave it as it is. | `8192` |
+| `persistence.fragment.capacity` | `8192` | Provider `mem` only: the size in bytes of the pieces a long text is stored in, a whole number above 0; another value stops the start. The text is read back whole. Leave it as it is. | `8192` |
 
 Provider `postgres`:
 
@@ -583,6 +581,11 @@ The warning, with `LDS_SAGA_THREADPOOL_QUEUE_CAPACITY=60`. It is one line of the
 | `txlog.config.postgres.driver.user` | `lds` | The user. | `lds` |
 | `txlog.config.postgres.driver.password` | empty | The password. It has no default and must be given. | `lds` |
 | `txlog.config.postgres.driver.database` | `txlog` | The database. It must be there. | `txlog` |
+| `txlog.config.postgres.driver.tcp-keep-alive` | `false` | `true` turns TCP keep-alive on for the connections, so that a PostgreSQL that is gone is noticed. An empty value is `false`. | `true` |
+| `txlog.config.postgres.driver.ssl-mode` | empty | The TLS mode of the connections: `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`, in upper or lower case. Empty is `prefer`. | `verify-full` |
+| `txlog.config.postgres.driver.ssl-root-cert` | empty | The file with the certificates that sign the certificate of PostgreSQL. Only with `verify-ca` or `verify-full`; with another mode LDS does not start. | `/lds/conf/root.crt` |
+| `txlog.config.rawdata.postgres.publish.lock-timeout-ms` | empty | How long a write to the transaction log waits for its topic, in milliseconds, before it fails and writes nothing. Empty: as long as it takes. A number above 0. | `5000` |
+| `txlog.config.postgres.migrate-3.1` | `false` | `true` moves a transaction log in PostgreSQL that an earlier LDS wrote to the tables LDS reads it from. Without it LDS does not start on such a log; see [Operations](operations.md#a-transaction-log-written-by-an-earlier-lds). | `true` |
 
 With `txlog.split.sources=true`, `txlog.default-source=main` and `txlog.rawdata.topic-prefix=lds-`, a write
 with `source=billing` is stored under the topic `lds-billing` and a write that names no source under
@@ -629,9 +632,12 @@ has](#a-variable-or-a-system-property-sets-only-a-key-that-a-file-has)).
 | `txlog.config.postgres.driver.max-pool-size` | `10` | The most connections of the transaction log to PostgreSQL. |
 | `txlog.config.rawdata.postgres.consumer.prefetch-size` | `100` | How many entries a reader of the transaction log fetches at a time. At least 1. |
 | `txlog.config.rawdata.postgres.consumer.prefetch-poll-interval-when-empty` | `250` | The milliseconds such a reader waits before it asks again when there was nothing. At least 1. |
+| `txlog.config.postgres.schema` | `public` | The schema of PostgreSQL that holds the tables of the transaction log: 1 to 63 of `a` to `z`, `0` to `9` and `_`, not starting with a digit. It must be there. |
 
-A wrong value of one of these keys is tried again like an engine that is away, and stops the start when the
-wait is over (see [A value that is wrong](#a-value-that-is-wrong)).
+A value of one of these keys that can never work, such as a number that is not one or a driver property that the
+driver does not know, stops the start at once. A value that PostgreSQL refuses, such as `sslmode` `require` with a
+PostgreSQL without TLS, is tried again like an engine that is away, and stops the start when the wait is over (see
+[A value that is wrong](#a-value-that-is-wrong)).
 
 ### What has no key
 
@@ -677,19 +683,26 @@ is taken). Either way the connections LDS had opened are closed. The process the
 | `search.index.commit-within` below 1, with search on | `java.lang.IllegalArgumentException: search.index.commit-within must be at least 1 ms: 0` |
 | `search.index.commit-within` that is not a number (`abc`), with search on | `java.lang.IllegalArgumentException: search.index.commit-within must be a number of milliseconds: abc` |
 | A file of `specification.schema` is not there | `java.lang.IllegalArgumentException: Unable to find resource: models/jsonschema/Missing.json` |
+| A file of `specification.schema` has no `$ref` at its root | `java.lang.IllegalArgumentException: The JSON Schema file models/jsonschema/Book.json has no "$ref" at its root. It names the definition of the entity type Book: "$ref": "#/$defs/Book"` |
 | The GraphQL schema has no type with `@domain` | `java.lang.IllegalStateException: The model models/library.graphql has no entity type: a GraphQL schema needs a type with @domain`, at once |
 | `specification.schema` names no `.json` file | `java.lang.IllegalStateException: The model schemas has no entity type`, at once |
 | Both `graphql.schema` and `specification.schema` are empty | `java.lang.IllegalStateException: No model is given: set graphql.schema or specification.schema`, at once |
 | An unknown `persistence.provider` (`nope`) | `java.lang.IllegalStateException: No persistence providers found for providerId: nope` |
-| An unknown `sagalog.provider` | `java.util.NoSuchElementException: No value present`. The message does not name the key. |
-| An unknown `txlog.rawdata.provider` (`nope`) | `io.descoped.service.provider.api.ProviderException: No provider named 'nope'; available: [discard, memory, postgres]`, after 30 seconds. With search on: `java.lang.IllegalStateException: No index queue provider for the transaction log provider nope: the queue is kept where the transaction log is`, at once |
+| An unknown `sagalog.provider` (`nope`) | `java.lang.IllegalStateException: No saga log provider nope (sagalog.provider); there are: [no.cantara.sagalog.memory.MemorySagaLogInitializer, no.cantara.sagalog.postgres.PostgresSagaLogInitializer]` |
+| `sagalog.provider` is empty | `java.lang.IllegalStateException: sagalog.provider is not set: name the class of the saga log provider, one of [...]` |
+| An unknown `txlog.rawdata.provider` (`nope`) | `io.descoped.service.provider.api.ProviderException: No provider named 'nope'; available: [discard, memory, postgres]`. With search on: `java.lang.IllegalStateException: No index queue provider for the transaction log provider nope: the queue is kept where the transaction log is` |
 | An unknown `search.index.provider` (`nope`), with search on | `java.lang.IllegalStateException: No search index provider found for providerId: nope` |
-| The transaction log in PostgreSQL without a password | `java.lang.IllegalArgumentException: Missing configuration 'postgres.driver.password'`, after 30 seconds |
-| The saga log in PostgreSQL with a `sagalog.config.cluster.name` that has other characters (`my_cluster`) | `java.lang.IllegalArgumentException: namespace (cluster.name) must match [A-Za-z0-9-]+: 'my_cluster'`, after 30 seconds |
+| The transaction log in PostgreSQL without a password | `java.lang.IllegalArgumentException: Missing configuration 'postgres.driver.password'` |
+| A `txlog.config.postgres.driver.ssl-mode` that is not a mode (`nope`) | `java.lang.IllegalArgumentException: Configuration 'postgres.driver.ssl-mode' must be one of [allow, disable, prefer, require, verify-ca, verify-full]: nope` |
+| A `txlog.config.postgres.driver.ssl-root-cert` without `verify-ca` or `verify-full` | `java.lang.IllegalArgumentException: Configuration 'postgres.driver.ssl-root-cert' needs 'postgres.driver.ssl-mode' verify-ca or verify-full; in mode prefer (the default) it would be ignored` |
+| A `txlog.config.postgres.migrate-3.1` that is not `true` or `false` (`yes`) | `java.lang.IllegalArgumentException: Configuration 'postgres.migrate-3.1' must be true or false: yes` |
+| The saga log in PostgreSQL with a `sagalog.config.cluster.name` that has other characters (`my_cluster`) | `java.lang.IllegalArgumentException: namespace (cluster.name) must match [A-Za-z0-9-]+: 'my_cluster'` |
+| A `postgres.driver.port` that is not a number (`abc`), with the documents in PostgreSQL | `java.lang.IllegalArgumentException: postgres.driver.port is not a number: abc` |
+| A `persistence.fragment.capacity` that is not a whole number above 0 (`0`) | `java.lang.IllegalArgumentException: persistence.fragment.capacity must be above 0, it is 0` |
 | `http.host` is a name that is not known (`no.such.host.invalid`) | `java.lang.IllegalStateException: Linked Data Store could not start`, caused by `HTTP server could not start`, caused by `java.lang.RuntimeException: java.net.UnknownHostException: no.such.host.invalid: Name or service not known` |
 | The port is taken by another program | `java.lang.IllegalStateException: Linked Data Store could not start`, caused by `HTTP server could not start`, caused by `java.lang.RuntimeException: java.net.BindException: Address already in use` |
 
-Each of these ends LDS at once, except those marked "after 30 seconds".
+Each of these ends LDS at once.
 
 In such a message the value of a key that looks like a secret is written `'****'`: a key whose last part
 has `password`, `passwd`, `secret`, `token`, `credential`, `privatekey` or `apikey` in it.
@@ -697,25 +710,21 @@ has `password`, `passwd`, `secret`, `token`, `credential`, `privatekey` or `apik
 `Configuration key 'http.cors.allow.credentials' from env LDS_HTTP_CORS_ALLOW_CREDENTIALS is not a valid
 boolean: '****' (java.lang.IllegalArgumentException)`.
 
-Not finished: a wrong name or value of the saga log or of the transaction log is tried again like an engine
-that is away. LDS ends only when `sagalog.provider.initialization.max-wait-seconds` or
-`txlog.rawdata.provider.initialization.max-wait-seconds` have passed, 30 seconds by default, though no try can
-succeed. That is the "after 30 seconds" in the table. The same holds for a wrong value of the persistence
-provider, such as a `postgres.driver.port` that is not a number: LDS tries again until
-`persistence.initialization.max-wait-seconds` have passed.
-
 ### An engine that is away
 
 The engines are PostgreSQL, Neo4j and Solr. At start LDS tries an engine that does not answer again, until the wait of
 its part is over: `persistence.initialization.max-wait-seconds` for the documents,
 `sagalog.provider.initialization.max-wait-seconds` for the saga log and
 `txlog.rawdata.provider.initialization.max-wait-seconds` for the transaction log. Then LDS ends with exit code 1 and the
-cause of the last try. LDS does not ask Solr at start and starts without it.
+cause of the last try. With search on and the transaction log in PostgreSQL, the index queue is kept in the
+database of the transaction log, is made first, and waits for that database as long as the transaction log does.
+LDS does not ask Solr at start and starts without it.
 [Operations](operations.md#how-long-lds-waits-for-an-engine) shows such a start, with its log, and says what LDS does
 when an engine goes away while LDS runs.
 
 A wrong password and a database that is not there are tried again in the same way. These are the causes LDS
-ends with:
+ends with. For the transaction log the message starts with
+`io.descoped.rawdata.api.RawdataException: PostgreSQL: Failed to initialize pool:` and goes on as below.
 
 - PostgreSQL does not answer: `com.zaxxer.hikari.pool.HikariPool$PoolInitializationException: Failed to
   initialize pool: Connection to 127.0.0.1:5432 refused. Check that the hostname and port are correct and that

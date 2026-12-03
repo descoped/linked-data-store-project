@@ -33,6 +33,7 @@ All of it is in `linked-data-store-core`, under `src/main/java/io/descoped/lds/c
 | `UndertowApplication` | `initializeUndertowApplication` makes every subsystem in a fixed order and adds each to the application's `Lifecycles` as it is made. The records `Parts`, `SagaParts` and `Indexing` carry what was made to the constructor, which builds the HTTP handler chain and the Undertow server. `start` and `stop` start and stop the subsystems. It also finds the saga log (`configureSagaLogProvider`) and the transaction log (`configureTxLogRawdataClient`). |
 | `lifecycle.Lifecycle` | A subsystem: a name, `start` (nothing by default, for a subsystem that is live once it is made) and `stop(timeout)`. `Lifecycle.of` makes one from a name and the actions. |
 | `lifecycle.Lifecycles` | The subsystems in the order they were added. Starts them in that order and stops them in the reverse order, once. |
+| `lifecycle.Pools` | The stop of a pool of threads within the time a subsystem is given: its work may complete in that time, then it is interrupted, and its threads get one second more (`GRACE`). |
 | `persistence.PersistenceConfigurator` | Finds the persistence provider named in `persistence.provider`, checks that its keys are configured, and initializes it, trying again for a time. |
 | `persistence.StoreReads` | The threads the store is read on, so that no thread of a request waits for it: a read transaction is opened, read and closed on one of them. Also the threads a GraphQL query continues on after a search. |
 | `search.SearchIndexConfigurator` | Finds the search provider named in `search.index.provider` when `graphql.search.enabled` is true. Otherwise it returns null, and LDS runs without search. |
@@ -44,7 +45,7 @@ All of it is in `linked-data-store-core`, under `src/main/java/io/descoped/lds/c
 | `controller.DataController` | Reads the time asked for, builds the `ResourceContext` of the path, takes the lock of the document for a write, and hands the request to the handler of a link, a document or a part of a document. |
 | `controller.SourceHandler` | Answers `GET /source/{source}` with the last `sourceId` the transaction log holds for that source. |
 | `persistence.PersistenceCreateOrOverwriteSagaAdapter`, `persistence.PersistenceDeleteSagaAdapter`, `search.UpdateIndexSagaAdapter`, `search.DeleteIndexSagaAdapter` | The steps of a saga that write to the persistence provider and add an update to the index queue. `SagaRepository` registers them. They are described in [the write path](core-write-path.md). |
-| `search.TestSearchIndex`, `search.SimpleSearchIndex` | A search provider in memory with the id `testSearchIndex`, used by the tests of core. See [Not finished](#not-finished). |
+| `utils.StartAttempts` | The attempts at start of a part that needs an engine: tried again until the wait is over, and a fault of the configuration not tried again. See [Trying again at start](#trying-again-at-start). |
 | `utils.Jitter` | The wait between two attempts at start: the length given, give or take half, drawn anew each time. |
 | `utils.RequestTime` | Reads the time a request names, in a REST `timestamp` or a GraphQL `snapshot`. |
 | `utils.FileAndClasspathReaderUtils` | Reads a text from a file, or from the class path when there is no such file. `JsonSchemaBasedSpecification` reads the JSON Schema files with it, and tests read their example documents with it. |
@@ -62,16 +63,16 @@ the order of the subsystems is the order in which they were made.
 
 | Step | What is made | Subsystem |
 |---|---|---|
-| 1 | **The model.** When `graphql.schema` is not empty, the GraphQL schema file is parsed (`parseSchemaFile`), `GraphQLToJsonConverter` writes a JSON Schema for every [entity type](../glossary.md#entity-type), and `createJsonSpecification` builds the `JsonSchemaBasedSpecification` from them. When it is empty, the [specification](../glossary.md#specification) is built from the JSON Schema files and folders named in `specification.schema`, separated by commas (`JsonSchemaBasedSpecification.create`). A model with no entity type stops the start here, and so do a namespace and a name of an entity type longer than the stores have room for (`checkNames`). See [the model](core-model.md). | none |
+| 1 | **The model.** When `graphql.schema` is not empty, the GraphQL schema file is parsed (`parseSchemaFile`), `GraphQLToJsonConverter` writes a JSON Schema for every [entity type](../glossary.md#entity-type), and `createJsonSpecification` builds the `JsonSchemaBasedSpecification` from them. The schema file is read from the class path when it is there, in a folder or in a jar, and from the file at the path otherwise. When `graphql.schema` is empty, the [specification](../glossary.md#specification) is built from the JSON Schema files and folders named in `specification.schema`, separated by commas, each without the spaces around it (`specificationSchemaFiles`, `JsonSchemaBasedSpecification.create`). A model with no entity type stops the start here, and so do a JSON Schema file without `$ref` at its root, a namespace and a name of an entity type longer than the stores have room for (`checkNames`). See [the model](core-model.md). | none |
 | 2 | **The persistence provider.** `PersistenceConfigurator.configurePersistence` gives an `RxJsonPersistence`. | `Store` |
 | 3 | **The threads the store is read on.** `new StoreReads()`: as many threads as there are processors, at least two, named `lds-store-read-0`, `lds-store-read-1` and so on. With them the threads a GraphQL query continues on after a search: a scheduler of RxJava's io kind, whose threads are named `lds-query-<n>` and are let go when they are not used. All of them are daemon threads. | `Store reads` |
-| 4 | **The [saga log](../glossary.md#saga-log) pool.** `configureSagaLogProvider` checks the size of the pool of a saga log that has one (`checkSagaLogPool`, see [below](#the-saga-log-pool-checked-at-start)) and gives a `SagaLogPool`. | `Saga log pool` |
+| 4 | **The [saga log](../glossary.md#saga-log) pool.** `configureSagaLogProvider` finds the provider (`sagaLogInitializer`), checks the size of the pool of a saga log that has one (`checkSagaLogPool`, see [below](#the-saga-log-pool-checked-at-start)) and gives a `SagaLogPool`. | `Saga log pool` |
 | 5 | **Search**, only when `SearchIndexConfigurator.configureSearchIndex` gives a `SearchIndex`: the search index, the index queue (`IndexQueueConfigurator`), its worker, and the rebuild when `search.index.rebuild` is true. The saga repository is given the queue. | `Search index`, `Index queue`, `Index queue worker`, `Index rebuild` |
 | 6 | **The [transaction log](../glossary.md#transaction-log).** `configureTxLogRawdataClient` gives a `RawdataClient`. It is wrapped in a `TxlogRawdataPool` with `txlog.split.sources`, `txlog.default-source` and `txlog.rawdata.topic-prefix`, and with whether it keeps messages: not when `txlog.rawdata.provider` is `discard`. | `Transaction log` |
 | 7 | **The saga repository.** `SagaRepository.Builder.build` registers the adapters and the two sagas, one for a write and one for a delete. Each saga has a step that adds to the index queue only when there is search. | none |
 | 8 | **The saga observer.** `new SagasObserver(sagaRepository).start()` starts the thread `saga-observer`. | `Saga observer` |
 | 9 | **The thread pool of the sagas.** A `SelectableThreadPoolExecutor` with `saga.threadpool.core`, `saga.threadpool.max`, `saga.threadpool.keepalive.seconds` and a queue of `saga.threadpool.queue.capacity`. Its threads are named `sec-1`, `sec-2`, and so on. A task that does not fit is refused (`AbortPolicy`). A warning is logged when the queue capacity is not less than the core size. | `Saga thread pool` |
-| 10 | **The recovery thread pool.** A scheduled pool of 10 threads (`SAGA_RECOVERY_THREADS`) named `saga-recovery-1` and so on. | in `Sagas` |
+| 10 | **The recovery thread pool.** A scheduled pool of 10 threads (`SAGA_RECOVERY_THREADS`) named `saga-recovery-1` and so on. `Sagas` stops it first; it is a subsystem of its own so that a start that fails before `Sagas` is made stops it too. | `Saga recovery thread pool` |
 | 11 | **The saga execution coordinator.** `SagaExecutionCoordinator` registers `saga.number-of-logs` saga logs in the pool. | in `Sagas` |
 | 12 | **The recovery trigger.** A `SagaRecoveryTrigger` when `saga.recovery.enabled` is true, with `saga.recovery.interval.seconds.min` and `saga.recovery.interval.seconds.max`, each from 1 to 86400 seconds and the max not below the min; another value ends the start with `IllegalArgumentException: illegal configuration: ...`. The trigger has a thread of its own, `saga-recovery-trigger-<n>`. Without recovery there is no trigger. | `Sagas`: the coordinator, the trigger and the recovery thread pool |
 | 13 | **The namespace controller.** `NamespaceController` with `namespace.default`, the sagas and, with search, the wait of a write that asks to be searchable (`SearchWait`), which lets at most half of the request threads wait at once. | none |
@@ -126,6 +127,7 @@ Starting Saga log pool ...
 Starting Transaction log ...
 Starting Saga observer ...
 Starting Saga thread pool ...
+Starting Saga recovery thread pool ...
 Starting Sagas ...
 Starting saga-recovery-trigger ...
 Starting Readiness checks ...
@@ -162,7 +164,7 @@ through its file in `META-INF/services`. The `provides` clause of its module des
 | Part | Service interface | Chosen by | Configuration it is given |
 |---|---|---|---|
 | Persistence | `io.descoped.lds.api.persistence.PersistenceInitializer` | `persistence.provider` equals the value of the `@ProviderName` annotation on the class. The instance must give the same id from `persistenceProviderId()`. | The keys the provider names in `configurationKeys()`. Each must be configured, or the start fails with `Configuration missing for: [...]`. It is also given `namespace.default` and the names of the entity types. |
-| Saga log | `no.cantara.sagalog.SagaLogInitializer` | `sagalog.provider` equals the name of the class. | Every key that starts with `sagalog.config.`, without that prefix. |
+| Saga log | `no.cantara.sagalog.SagaLogInitializer` | `sagalog.provider` equals the name of the class, without the spaces around it. A value that is missing, or that names no provider on the class path, stops the start with the key and the names of the providers there are. | Every key that starts with `sagalog.config.`, without that prefix. |
 | Search | `io.descoped.lds.api.search.SearchIndexProvider` | `search.index.provider` equals `getProviderId()`. Only when `graphql.search.enabled` is true. | The whole configuration as a map. `SearchIndexProvider.configurationKeys()` is not read, so core does not check that the keys of the search provider are configured. |
 | Index queue | `io.descoped.lds.api.search.IndexQueueProvider` | `txlog.rawdata.provider` equals `providerId()`. Only with search, and not when the transaction log is `discard` or `memory`. | The whole configuration as a map. The queue in PostgreSQL reads the keys of the transaction log in PostgreSQL. |
 | Transaction log | Found by `RawdataClient.create` of `io.descoped.rawdata:rawdata-client-api`. | `txlog.rawdata.provider` is the name of the provider. | Every key that starts with `txlog.config.`, without that prefix. |
@@ -172,22 +174,28 @@ provider and the index queue are in [search](search.md).
 
 ### Trying again at start
 
-A store may not be up when LDS starts. Three of the parts are therefore initialized in a loop that tries again until
-a time has passed. A wait of 0 means one attempt. The time between two attempts is drawn anew each time, from half
-the interval to one and a half times it (`Jitter.around`), so that several LDS that start together do not keep
-trying at the same moments; it never goes past the end of the longest wait.
+A store may not be up when LDS starts. Three of the parts are therefore initialized by `StartAttempts.until`, which
+tries again until a time has passed. A wait of 0 means one attempt. The time between two attempts is drawn anew each
+time, from half the interval to one and a half times it (`Jitter.around`), so that several LDS that start together
+do not keep trying at the same moments; it never goes past the end of the longest wait.
 
-| Part | Longest wait | Time between attempts | What is tried again |
-|---|---|---|---|
-| Persistence | `persistence.initialization.max-wait-seconds` | One second, give or take half. There is no key for it. | A `RuntimeException` from `PersistenceInitializer.initialize` |
-| Saga log | `sagalog.provider.initialization.max-wait-seconds` | `sagalog.provider.initialization.retry-interval-seconds`, give or take half | Any exception from `SagaLogInitializer.initialize` |
-| Transaction log | `txlog.rawdata.provider.initialization.max-wait-seconds` | `txlog.rawdata.provider.initialization.retry-interval-seconds`, give or take half | Any exception from `RawdataClient.create` |
+| Part | Longest wait | Time between attempts |
+|---|---|---|
+| Persistence | `persistence.initialization.max-wait-seconds` | One second, give or take half. There is no key for it. |
+| Saga log | `sagalog.provider.initialization.max-wait-seconds` | `sagalog.provider.initialization.retry-interval-seconds`, give or take half |
+| Transaction log | `txlog.rawdata.provider.initialization.max-wait-seconds` | `txlog.rawdata.provider.initialization.retry-interval-seconds`, give or take half |
 
-The search provider and the index queue are not tried again.
+A `RuntimeException` of an attempt is tried again, unless it is a fault of the configuration, which no later attempt
+can mend (`StartAttempts.isFaultOfConfiguration`): an `IllegalArgumentException`, which a value the provider refuses
+and a number that is not one are, and a `ProviderException`, a provider that is not there. Such a fault ends the start
+at once, whatever the wait. An engine that cannot be reached, or that refuses the user, fails in another way and is
+tried again. The search provider is not tried again. The index queue in PostgreSQL waits for its database itself, for
+as long as the transaction log does (see [search](search.md)).
 
-Each attempt writes one line to the log, `... initialization attempt # n`. The exception of an attempt that fails
-is not logged. When the wait is over, the exception of the last attempt is thrown and the start fails. This is
-LDS started with the PostgreSQL provider and nothing listening on the port, with a wait of 3 seconds:
+Each attempt writes one line to the log, `... initialization attempt # n`, and an attempt that fails and is tried
+again writes `... could not be made, tried again: <the exception>`. When the wait is over, the exception of the last
+attempt is thrown and the start fails. This is LDS started with the PostgreSQL provider and nothing listening on the
+port, with a wait of 3 seconds:
 
 ```sh
 docker run --rm -e LDS_PERSISTENCE_PROVIDER=postgres -e LDS_POSTGRES_DRIVER_PORT=1 \
@@ -195,10 +203,10 @@ docker run --rm -e LDS_PERSISTENCE_PROVIDER=postgres -e LDS_POSTGRES_DRIVER_PORT
 ```
 
 ```
-... 23:23:14.651Z [main] INFO  ... - Persistence provider initialization attempt # 1
-... 23:23:16.439Z [main] INFO  ... - Persistence provider initialization attempt # 2
-... 23:23:17.655Z [main] INFO  ... - Persistence provider initialization attempt # 3
-... 23:23:18.657Z [main] ERROR ...UndertowApplication - LDS could not be made; what was made is stopped
+... 19:04:50.197Z [main] INFO  ...StartAttempts - Persistence provider initialization attempt # 1
+... 19:04:51.249Z [main] INFO  ...StartAttempts - Persistence provider could not be made, tried again: ...
+... 19:04:52.672Z [main] INFO  ...StartAttempts - Persistence provider initialization attempt # 2
+... 19:04:53.678Z [main] ERROR ...UndertowApplication - LDS could not be made; what was made is stopped
 Exception in thread "main" com.zaxxer.hikari.pool.HikariPool$PoolInitializationException: Failed to initialize ...
 ...
 Caused by: org.postgresql.util.PSQLException: Connection to localhost:1 refused. Check that the hostname and ...
@@ -206,34 +214,37 @@ Caused by: org.postgresql.util.PSQLException: Connection to localhost:1 refused.
 Caused by: java.net.ConnectException: Connection refused (connect failed)
 ```
 
-The process ended with exit code 1.
+The process ended with exit code 1. An attempt takes a second of its own here, the time the pool waits for a
+connection, so the wait of 3 seconds holds two attempts.
 
-The loop does not tell a store that is not up from a configuration that is wrong. A persistence provider or a
-saga log that is not found fails at once, before the loop, and so do a `persistence.provider` that is not set, a
-model with no entity type and a saga log pool that is too small. A `sagalog.provider` that names no class found ends
-the start with `java.util.NoSuchElementException: No value present`, which names neither the key nor the class; the
-line before it in the log, `Using saga-log-pool provider-class: <class>`, does. A transaction log provider that is
-not found, and a configuration that the provider refuses, are tried again until the wait is over:
-
-```sh
-docker run --rm -e LDS_TXLOG_RAWDATA_PROVIDER=nosuch \
-  -e LDS_TXLOG_RAWDATA_PROVIDER_INITIALIZATION_MAX_WAIT_SECONDS=3 descoped/lds
-```
+A configuration that is wrong ends the start at once, also when the wait is long: a `postgres.driver.port` that is
+not a number, a transaction log provider that is not found, a transaction log in PostgreSQL without a password, a
+`sagalog.config.cluster.name` the saga log in PostgreSQL refuses, a `persistence.fragment.capacity` that is not a
+number. A persistence provider or a saga log provider that is not found fails before the attempts, and so do a
+`persistence.provider` or a `sagalog.provider` that is not set, a model with no entity type and a saga log pool that
+is too small. With `LDS_TXLOG_RAWDATA_PROVIDER=nosuch` and a wait of 3 seconds:
 
 ```
-... 23:23:19.465Z [main] INFO  ... - Transaction-log provider initialization attempt # 1
-... 23:23:20.498Z [main] INFO  ... - Transaction-log provider initialization attempt # 2
-... 23:23:22.208Z [main] INFO  ... - Transaction-log provider initialization attempt # 3
-... 23:23:22.465Z [main] INFO  ... - Transaction-log provider initialization attempt # 4
-... 23:23:22.466Z [main] ERROR ...UndertowApplication - LDS could not be made; what was made is stopped
+... 19:04:49.720Z [main] INFO  ...StartAttempts - Transaction-log provider initialization attempt # 1
+... 19:04:49.722Z [main] ERROR ...UndertowApplication - LDS could not be made; what was made is stopped
 Exception in thread "main" ...ProviderException: No provider named 'nosuch'; available: [discard, memory, postgres]
+```
+
+With `LDS_SAGALOG_PROVIDER=nosuch` the start ends with this, where `[...]` names the classes of the two saga log
+providers of the image, `no.cantara.sagalog.memory.MemorySagaLogInitializer` and
+`no.cantara.sagalog.postgres.PostgresSagaLogInitializer`:
+
+```
+... IllegalStateException: No saga log provider nosuch (sagalog.provider); there are: [...]
 ```
 
 ### The saga log pool, checked at start
 
 Before the saga log provider is initialized, `checkSagaLogPool` refuses a pool of connections smaller than
-`saga.number-of-logs` + 11 (`sagalog.config.connection-pool.max-size`, or the provider's default of it; a saga log
-without a pool is not checked), as [the saga log in PostgreSQL](saga.md#the-saga-log-in-postgresql) explains.
+`saga.number-of-logs` + 11 (`sagalog.config.connection-pool.max-size`, or the provider's default of it). A saga log
+provider whose options do not name the key keeps its logs without a pool and is not checked, also when the key is
+given, as the defaults of the server give it for every provider. [The saga log in
+PostgreSQL](saga.md#the-saga-log-in-postgresql) explains the size.
 
 ### When the start fails
 
@@ -242,7 +253,7 @@ stops every subsystem made before it, in the reverse order and with the time of 
 wrong. `Server.main` then stops what the process made (RxJava's shared schedulers) and lets the exception end the
 main thread: it is printed as `Exception in thread "main" ...`, and the process ends with exit code 1.
 
-This holds wherever the start fails: in a part that is tried again (the two examples above), and in a part made later,
+This holds wherever the start fails: in a part that is tried again (the examples above), and in a part made later,
 such as the saga observer or the thread pools, whose threads are stopped. Each of these ended the process with exit
 code 1, within a second:
 
@@ -382,10 +393,10 @@ With `http.request.dump=true` the chain has the request dump handler of Undertow
 writes every request and its answer, headers included, to the log at level INFO under the logger
 `io.undertow.request.dump`.
 
-Not finished: two things do not follow the prefix. `SourceHandler` takes the source from the whole path
-(`exchange.getRequestPath()`) and cuts the length of `/source/` from it, so with `http.prefix=/lds` it asks for
-the source `rce/A` when the address is `/lds/source/A`. With `txlog.split.sources=true` and the transaction log
-in memory that address is answered 500. The addresses in the answer to `?schema` are written without the prefix:
+`SourceHandler` takes the source from the path under the prefix (`exchange.getRelativePath()`), as
+`NamespaceController` routes on it, so `/lds/source/A` asks for the source `A`.
+
+Not finished: the addresses in the answer to `?schema` do not follow the prefix. They are written without it:
 `/lds/ns?schema` gives `["/ns/Company?schema","/ns/Person?schema"]`.
 
 ## Readiness
@@ -482,52 +493,52 @@ Then `start` logs the process id and the address it listens on.
 (`Lifecycles.stop`), so that a subsystem stops before what it needs does. A saga hands each of its steps to the
 thread pool of the sagas, writes each step to its saga log and writes to the stores and the index queue; so the sagas
 that are running complete before any of those is stopped. Each subsystem is given the time of the stop,
-10 seconds (`STOP_TIMEOUT`). Not every one waits that time: the table says how long each one waits.
+10 seconds (`STOP_TIMEOUT`), and waits that time at most: the table says what each one waits for.
 
 | Order | Subsystem | What its stop does |
 |---|---|---|
-| 1 | `HTTP server` | `GracefulShutdownHandler.shutdown` makes every request from here on get 503 Service Unavailable, and the stop waits for the requests that are being handled, the time of the stop at most; after that a warning is logged. Then the Undertow server stops, closing a connection that is still open one second later (`SHUTDOWN_TIMEOUT`), so a client that sends its body slowly does not hold the stop. |
+| 1 | `HTTP server` | `GracefulShutdownHandler.shutdown` makes every request from here on get 503 Service Unavailable, and the stop waits for the requests that are being handled, the time of the stop at most; after that a warning is logged. Then the Undertow server stops, also when the wait was interrupted, closing a connection that is still open one second later (`SHUTDOWN_TIMEOUT`), so a client that sends its body slowly does not hold the stop. |
 | 2 | `Readiness checks` | The threads of checks that still wait are ended. |
-| 3 | `Sagas` | The recovery stops: `SagaRecoveryTrigger.stop` shuts down the thread of the trigger and then the recovery thread pool, or without a trigger the recovery thread pool alone, because a write also uses it for recovery. Each pool is given 10 seconds, then `shutdownNow` and 10 seconds more, whatever the time of the stop. Then the stop waits for the sagas that are running, the time of the stop at most, and logs a warning after that. Then the watchdog is told to stop (`SagaExecutionCoordinator.shutdown`). See [how LDS stops the sagas](saga.md#how-lds-stops-the-sagas). |
-| 4 | `Saga thread pool` | Shut down: 10 seconds, then `shutdownNow` and 10 seconds more, whatever the time of the stop. |
-| 5 | `Saga observer` | Shut down: the stop waits for its thread to end, without a time limit. |
-| 6 | `Transaction log` | Its client is closed. |
-| 7 | `Index rebuild` | Only when it was asked for. A rebuild that is not done is given up, with a warning, and the stop waits for its read transaction to be closed, without a time limit. |
-| 8 | `Index queue worker` | Stops after the round it is sending, the time of the stop at most, and then waits as long again for its thread to end; the updates it has not removed stay in the queue. |
-| 9 | `Index queue` | Closed. |
-| 10 | `Search index` | Closed: the Solr provider closes its client. |
-| 11 | `Saga log pool` | Shut down. After that it gives out no log. |
-| 12 | `Store reads` | No read starts after this; the reads that run are given the time of the stop, and are then interrupted. The threads of queries are let go. |
-| 13 | `Store` | `RxJsonPersistence.close`. |
+| 3 | `Sagas` | The recovery stops: `SagaRecoveryTrigger.stop` shuts down the thread of the trigger and then the recovery thread pool, the two within the time of the stop together, or without a trigger the recovery thread pool alone, because a write also uses it for recovery. Then the stop waits for the sagas that are running, the time of the stop at most, and logs a warning after that. Then the watchdog is told to stop (`SagaExecutionCoordinator.shutdown`), also when a wait before it was interrupted. See [how LDS stops the sagas](saga.md#how-lds-stops-the-sagas). |
+| 4 | `Saga recovery thread pool` | Stopped as the pools are (below); `Sagas` has stopped it already, so this ends at once. |
+| 5 | `Saga thread pool` | Stopped as the pools are. A walk of a saga that waits in its queue is cancelled, so its saga fails and gives back its saga log. |
+| 6 | `Saga observer` | Stopped: the stop waits for its thread to end, the time of the stop at most, and logs a warning after that. |
+| 7 | `Transaction log` | Its client is closed. |
+| 8 | `Index rebuild` | Only when it was asked for. A rebuild that is not done is given up, with a warning, and its thread is stopped as the pools are, so the stop waits for its read transaction to be closed the time of the stop at most. |
+| 9 | `Index queue worker` | Stops after the round it is sending, the time of the stop at most; then its thread is interrupted and gets one second (`Pools.GRACE`) to end. The updates it has not removed stay in the queue. |
+| 10 | `Index queue` | Closed. |
+| 11 | `Search index` | Closed: the Solr provider closes its client. |
+| 12 | `Saga log pool` | Shut down. After that it gives out no log. |
+| 13 | `Store reads` | No read starts after this; the reads that run are given the time of the stop, and are then interrupted. The threads of queries are let go. |
+| 14 | `Store` | `RxJsonPersistence.close`. |
 
 The subsystems that were not made (search without a search index, the rebuild when it was not asked for) are not in
 the list. `Server` stops RxJava's shared schedulers after the application (see [the server](server.md)). A saga that
 is still running when its thread pool is shut down fails if it hands a step to the pool. Its saga log holds what it
 did, and the saga is recovered from it later.
 
-`stop(timeout)` is the same with another time. Only the waits the table gives the time of the stop follow it: for
-the requests, for the running sagas, for the index queue worker and for the reads of the store. The others wait as
-the table says whatever the time is, so with `stop(Duration.ofMillis(200))` the saga thread pool alone can still
-take 20 seconds. Four more things hold:
+A pool of threads is stopped by `Pools.stop`: it takes no more work, and the work it has taken, running or waiting
+in its queue, may complete within the time of the stop. Then what still runs is interrupted, a task that waits and
+is a `Future` is cancelled, so that whoever waits for it is told, and the threads get one second more
+(`Pools.GRACE`); a warning is logged for each.
+
+`stop(timeout)` is the same with another time. Every wait of the table follows it, and a pool that is interrupted
+adds at most a second, so `stop(Duration.ofMillis(200))` with a saga whose step does not end takes the 200 ms of the
+running sagas, the 200 ms of the saga thread pool and the second of its threads (`ApplicationStopTest`). Four more
+things hold:
 
 - A subsystem that fails to stop is logged at level ERROR (`<name> did not stop cleanly`), and the subsystems after
   it are stopped all the same. A stop that is interrupted is logged at level ERROR as `Interrupted while stopping
   <name>`, and the subsystems after it are stopped as well, with the thread still interrupted.
 - The application is stopped once. A second call returns at once and does not wait for the first. `Server.main`
   does not call it: it puts RxJava's shared schedulers and the application in a `Lifecycles` of its own, and stops
-  that from its shutdown hook, and from a `finally` block when the start fails. That too is stopped once.
+  that in a `finally` block, when the start fails and when its shutdown hook interrupts it (see [the
+  server](server.md)). That too is stopped once.
 - No subsystem is added while the subsystems stop: `Lifecycles.add` then throws `IllegalStateException: The server
   is stopping: <name> is not added`.
-- A stop on a thread that is interrupted does not wait: the stop of every subsystem is called, and each wait ends at
-  once, except that of `Index rebuild`, whose `ExecutorService.close` interrupts the rebuild and then waits for it
-  to end.
-
-Not finished: on a thread that is interrupted, two subsystems do not complete their stop. When a request is in
-flight, the wait of `HTTP server` for it (`GracefulShutdownHandler.awaitShutdown`) throws `InterruptedException`
-before `server.stop()`, so the listener and the threads of Undertow are not stopped. When a round of the index queue
-is running, the wait of `Index queue worker` for it throws before `executor.shutdownNow()`, so the thread of the
-worker is not ended. `ApplicationStopTest` stops with a request in flight on an interrupted thread, and checks only
-the saga thread pool and the saga log pool afterwards.
+- A stop on a thread that is interrupted does not wait: the stop of every subsystem is called, each wait ends at
+  once, and each pool is interrupted at once. The HTTP server is stopped and the thread of the index queue worker
+  ends all the same.
 
 What a client and the log see while LDS stops (the 503 answers, the waits, the exit code 143) is in
 [stopping](../user/operations.md#stopping). The 503 of a request that has an `Origin` has the CORS headers, and a
@@ -597,8 +608,8 @@ the key. The other texts are read with `find(key).orElse(null)` and are not chec
 `http.cors.allow.*` are split at once, so a configuration without them ends in a `NullPointerException`. A
 configuration without `http.prefix` gets no prefix.
 
-The lists of `http.cors.allow.*` are split at commas and not trimmed, so a space after a comma becomes part of
-the next value.
+The lists of `http.cors.allow.*` and `specification.schema` are split at commas, and an entry is what is between
+two commas without the spaces around it: `POST, GET` is `POST` and `GET`.
 
 ## The module descriptor
 
@@ -610,19 +621,20 @@ The module is `io.descoped.lds.core` (`src/main/java/module-info.java`).
   (`io.descoped.rawdata.api`), Undertow (`undertow.core`, `xnio.api`), GraphQL (`com.graphqljava`,
   `com.graphqljava.extendedscalars`), RxJava (`io.reactivex.rxjava3`), Jackson (`tools.jackson.core`,
   `tools.jackson.databind`, `jackson.dataformat.msgpack`), the validator (`com.networknt.schema`), Tika
-  (`org.apache.tika.core`), `org.slf4j`, and from the JDK `java.net.http`, `java.xml` and `jdk.unsupported`.
+  (`org.apache.tika.core`), `org.slf4j`, and from the JDK `java.net.http` and `jdk.unsupported`.
 - It `uses` the four service interfaces it loads: `PersistenceInitializer`, `SearchIndexProvider`,
   `IndexQueueProvider` and `SagaLogInitializer`.
-- It `provides` `SearchIndexProvider` with `TestSearchIndex`.
-- It `exports` `io.descoped.lds.core`, which holds `UndertowApplication`, `io.descoped.lds.core.lifecycle`, which
-  `Server` uses, and `io.descoped.lds.test.server`.
+- It provides no service.
+- It `exports` `io.descoped.lds.core`, which holds `UndertowApplication`, and `io.descoped.lds.core.lifecycle`, which
+  `Server` uses.
 - It `opens` `io.descoped.lds.graphql.graphiql`, the package of the GraphiQL page.
 
 LDS runs on the class path, so the descriptor is checked when the module is compiled and is not used at run time.
 
-Not finished: the descriptor has parts that wait for the revision of core. `java.xml` is required with the
-comment that it belongs in test scope. `io.descoped.lds.test.server` is exported for one empty interface,
-`Dummy`, with the comment that it is needed to run tests in an IDE. No `requires` is `transitive`, though the public
+The main code and the descriptor hold nothing for the tests: the search index in memory that the tests use is in the
+tests, and `CoreModuleTest` holds the module to that.
+
+Not finished: no `requires` of the descriptor is `transitive`, though the public
 methods of `UndertowApplication` return types of other modules and of packages that are not exported. The
 compiler does not report this, because the lint categories `exports` and `requires-automatic` are among those
 the POM of core turns off.
@@ -653,7 +665,9 @@ server. It ends with the JVM of the tests.
 `application_test.properties` sets the provider `mem`, the namespace `data`, the model
 `gqlschema/schema.graphql`, search on with the provider `testSearchIndex` (so the index queue is in memory, as the
 transaction log is `discard`), a saga log in files under `./target/test-sagalog`, no recovery, and
-`graphql.enabled=false`.
+`graphql.enabled=false`. The provider `testSearchIndex` is `TestSearchIndex` with `SimpleSearchIndex`, a search index
+in memory in the tests (`src/test/java/io/descoped/lds/core/search`), registered in the `META-INF/services` of the
+test resources.
 
 A test class that needs to stop its server starts one itself, as `ApplicationStopTest` does: it builds the
 configuration, makes a `TestServer` on a free port between 9500 and 9999 and calls `getApplication().start()`.
@@ -662,16 +676,22 @@ configuration, makes a `TestServer` on a free port between 9500 and 9999 and cal
 
 | Test class | What it holds this part to |
 |---|---|
-| `ApplicationStopTest` (JUnit) | The stop. The subsystems stop in the reverse order of the one they were made in, `HTTP server` first and `Store` last. The worker of the index queue runs from the start and its thread has ended after the stop; so have the threads the store is read on, and a read asked for after that fails. A saga that is running completes before the application stops. The stop waits for a saga for as long as it is told. A saga in the middle of its steps completes. A saga that outlasts the wait fails and leaves its log for recovery. A request that arrives while the application stops is answered 503, with the CORS headers, while the request in flight is answered 201. A request that is not completed in time does not hold the stop up. An interrupted stop does not wait. A part that fails to stop does not keep the rest from stopping. After the stop the saga log pool gives out no log. Its saga log is `SlowTruncateSagaLogInitializer`, whose writes take time, so that a saga is still running when the server is stopped. |
+| `ApplicationStopTest` (JUnit) | The stop. The subsystems stop in the reverse order of the one they were made in, `HTTP server` first and `Store` last. The worker of the index queue runs from the start and its thread has ended after the stop; so have the threads the store is read on, and a read asked for after that fails. A saga that is running completes before the application stops. The stop waits for a saga for as long as it is told. A saga in the middle of its steps completes. A saga that outlasts the wait fails and leaves its log for recovery. A request that arrives while the application stops is answered 503, with the CORS headers, while the request in flight is answered 201. A request that is not completed in time does not hold the stop up. A saga whose step does not end holds the stop no longer than it is told, and a saga that waits in the queue of the thread pool when the pool is interrupted fails and gives back its saga log. An interrupted stop does not wait, and still stops the HTTP server and the thread of the index queue worker. A part that fails to stop does not keep the rest from stopping. After the stop the saga log pool gives out no log. Its saga log is `SlowTruncateSagaLogInitializer`, whose writes take time, so that a saga is still running when the server is stopped. |
 | `LifecyclesTest` (JUnit) | Subsystems start in the order they were added and stop in the reverse order, once. One that cannot start stops every subsystem, also those not started. One that fails to stop does not keep the others running. None is added while they stop. Each is given the time of the stop. |
 | `ReadinessTest`, `ReadinessHandlerTest` (JUnit) | The state is the worst of the checks, and the entries keep the order of the checks. A part that writes need is `DOWN` with its error, search is `DEGRADED`. Checks that do not answer are given up side by side after the time limit, and the thread of a check that is given up is interrupted. The index queue is `DEGRADED` when its oldest update has waited over a minute and `DOWN` when it does not answer. Over HTTP: 200 for `UP` and `DEGRADED`, 503 for `DOWN`, with an entry for each check. |
-| `ModelAtStartTest` (JUnit) | A model with no entity type, or no model, stops the start at once with a text that names it. A namespace or an entity type over its limit stops the start. |
-| `SagaLogPoolAtStartTest` (JUnit) | A pool with room for the logs, the recovery and its own queries is taken; one connection short is refused with the keys to change; the default of the provider is checked when the key is not set; a saga log without a pool is not checked. |
+| `ModelAtStartTest` (JUnit) | A model with no entity type, or no model, stops the start at once with a text that names it. A namespace or an entity type over its limit stops the start. The files of `specification.schema` are taken without the spaces around their commas. |
+| `GraphQLModelFileTest` (JUnit) | The GraphQL schema is read from the class path, in a jar or in a folder whose path is escaped in a URL, and from the file at the path otherwise. |
+| `ConfigurationFaultsAtStartTest` (JUnit) | A value of the configuration that can never work ends the start at once, though the part is given 30 seconds: a transaction log provider that is not there, the transaction log in PostgreSQL without a password, a cluster name the saga log in PostgreSQL refuses, a value of the store that is no number. An engine that is not up is tried again until the wait is over. |
+| `SagaLogProviderAtStartTest` (JUnit) | The saga log provider is found by the name of its class; a name that is missing or that no provider has stops the start with the key and the providers there are. |
+| `SagaLogPoolAtStartTest` (JUnit) | A pool with room for the logs, the recovery and its own queries is taken; one connection short is refused with the keys to change; the default of the provider is checked when the key is not set; a saga log without a pool is not checked, also when the key is given. |
+| `RecoveryPoolAtStartTest` (JUnit) | The recovery thread pool is a subsystem made before `Sagas`, and a start that fails at the recovery trigger stops it. |
+| `CoreModuleTest` (JUnit) | The main code holds no search index for the tests, and the module provides nothing for them, exports no package for them and requires nothing only they need. |
 | `CORSHandlerTest` (TestNG), `CORSHandlerRulesTest` (JUnit) | The CORS headers of a request and of a preflight request, on an Undertow server of its own. A request the rules do not allow goes on without them. |
+| `CORSConfigurationTest` (TestNG) | The entries of the CORS lists are read without the spaces around their commas. |
 | `NamespaceControllerTest` (TestNG) | 404 for `/`, and 400 `Unsupported namespace` for another namespace, also one that only begins with the name of the namespace. |
 | `NamespaceSchemaTest` (TestNG) | `?schema` and `?schema=embed` on the namespace give a JSON array with more than one element. |
 | `DataControllerTest` (TestNG) | 400 `Not a managed resource name: "bull"` for a path with an entity type the model does not have. Its other five tests are disabled. |
-| `SourceTest` (TestNG) | `/source/{source}` with the transaction log in memory, split by source and not split, and 409 with `discard`. |
+| `SourceTest` (TestNG) | `/source/{source}` with the transaction log in memory, split by source and not split, also under a prefix, and 409 with `discard`. |
 | `PersistenceConfiguratorTest`, `SearchIndexConfiguratorTest` (TestNG) | A provider is found by its id. A key that is missing and a provider that is not there fail. |
 | `JitterTest`, `RequestTimeTest` (JUnit) | The wait between attempts, and the reading of the time a request names. |
 | `ServerTest` (TestNG) | The test server has a running HTTP listener. |
@@ -711,28 +731,17 @@ memory provider. It does not start as it stands: see [Not finished](#not-finishe
 Not finished: this part of core is not revised yet. What is known to be incomplete or wrong is listed
 here and where it belongs above.
 
-- `SourceHandler` and the answer to `?schema` do not follow `http.prefix`. See [The prefix and the request
+- The answer to `?schema` does not follow `http.prefix`. See [The prefix and the request
   dump](#the-prefix-and-the-request-dump).
 - `SourceHandler` puts the source of the address into the name of a topic without checking it. With
   `txlog.split.sources=true` and the transaction log in memory, `GET /source/a/b` is answered 500 with no body; the
   client of the transaction log refuses the name.
-- `parseSchemaFile` opens what it finds on the class path as a file (`new File(systemResource.getPath())`). A
-  `graphql.schema` that names a resource inside a jar ends the start with `java.lang.RuntimeException:
-  java.nio.file.NoSuchFileException` for a path of the form `file:/.../lib/<jar>!/<resource>`.
 - `SearchIndexConfigurator` does not read `SearchIndexProvider.configurationKeys()`, so core does not tell at
   start that a key of the search provider is missing, as it does for the persistence provider.
 - LDS answers for one namespace, `namespace.default`. Any other first part of a path is answered 400.
 - A REST read, a write of a link or of a part of a document (which reads the document first), and `SourceHandler`
   wait on the request thread they move to: the first two for the store ([the way in](core-rest.md#the-way-in)),
   `SourceHandler` for the transaction log.
-- `TestSearchIndex` is a search provider for tests that is in the main code. The module descriptor provides it,
-  but its file in `META-INF/services` is among the test resources. A running LDS does not find it:
-  `LDS_GRAPHQL_SEARCH_ENABLED=true LDS_SEARCH_INDEX_PROVIDER=testSearchIndex` ends the start with
-  `No search index provider found for providerId: testSearchIndex`.
-- The attempts at start do not log why an attempt failed, and try a wrong configuration of the transaction log
-  again as if the store were not up.
-- The comment on `search.index.provider` in `application-defaults.properties` names a class. The key takes the
-  id of the provider, such as `solr`.
 - `TestServerListener.findFreePort` looks for a free port first and the server binds it afterwards, so another
   process can take the port in between. `CORSHandlerTest` lets the system pick the port and says why in a
   comment.

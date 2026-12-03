@@ -344,7 +344,7 @@ in the field `query` of a JSON body, as in the first example.
 ### Other methods
 
 `OPTIONS /graphql` is answered `200 OK` with no body and with `Allow` headers that name `GET`, `POST` and
-`OPTIONS`; `GET` is named twice. PUT, DELETE and HEAD are answered `405 Method Not Allowed`.
+`OPTIONS`. PUT, DELETE and HEAD are answered `405 Method Not Allowed`.
 
 A browser that sends a query from a page of another origin first asks with a preflight request. LDS answers it
 for `/graphql` as for every address; [the REST API](rest-api.md) tells how.
@@ -746,9 +746,12 @@ What each combination of the arguments gives for a list of documents:
 - `first` and `last` are numbers. `first: "2"` is refused.
 - A page with no edges has `false` for both fields of `pageInfo`.
 
-Not finished: reading backwards does not work as it should. With `last`, and with `before` alone, the edges come
-with the last id first, and `hasNextPage` and `hasPreviousPage` are wrong: `Person(last: 2)` gives `åse` and `per`
-and says `true` for both. Read forwards, with `first` and `after`.
+A page read backwards, with `last` or with `before` alone, has its `hasNextPage` and `hasPreviousPage` as a page
+read forwards has them: `Person(last: 2)` gives `åse` and `per`, with `hasNextPage` `false` and `hasPreviousPage`
+`true`. `first` with `before` and no `after` reads backwards too: `Person(first: 1, before: "per")` gives `ola`.
+
+Not finished: a page read backwards has its edges with the last id first, the reverse of the order of a page read
+forwards.
 
 ## Follow links
 
@@ -824,15 +827,11 @@ A field that holds a list of links is a connection, with edges, cursors and the 
 ```
 
 The edges come in the order of the ids, not in the order of the links in the document. A document that does not
-have the field gives no edges. With the documents in memory or in PostgreSQL, a link that is in the list twice gives
-two edges for the same document; with Neo4j it gives one.
+have the field gives no edges, and a link that is in the list twice gives one edge.
 
-Not finished: the pages of a list of links do not work with the documents in memory or in PostgreSQL. `after` and
-`before` are not used as cursors: `friends(first: 1, after: "anne")` gives `anne` again, and `before` alone gives
-every document, the last id first. `first` alone gives the first documents and `last` alone the last, the last id
-first. `hasNextPage` and `hasPreviousPage` are both `true` whenever there is an edge. With Neo4j the pages read
-forwards, with `first` and `after`, are right; read backwards they have the fault of a list of documents (see
-[Pages](#pages)).
+A list of links is read in pages as a list of documents is, with the arguments of [Pages](#pages):
+`friends(first: 1, after: "anne")` gives `kari`, with `true` for both `hasNextPage` and `hasPreviousPage`, and
+`friends(last: 1)` gives `per`.
 
 ### Reverse links
 
@@ -894,20 +893,8 @@ whose `employer` is the company, and `Person.reversePersonFriends` gives the per
 ```
 
 A reverse link is a connection. Reading it forwards with `first` and `after` works:
-`employees(first: 1, after: "kari")` gives `per`. Reading it backwards has the fault that a list of documents
-has; see [Pages](#pages).
-
-Not finished: with the documents in memory a reverse link has two faults. Both come from a write or a delete at the
-exact valid time of a version that is there, which replaces that version. A new version or a delete at a later time
-does not have them.
-
-- A link that was replaced in that way is still followed backward. A person was written with the `employer`
-  `/Company/c1` and written again, with the same `timestamp`, with the `employer` `/Company/c2`. The person was
-  then among the `employees` of both companies.
-- A query for a reverse link can stop the store of LDS. When documents that link to a document are deleted, each
-  with the `timestamp` of its version, a query for the reverse link of that document can get no answer, and then
-  no read or write of a document is answered either. `/health/ready` answers that the store is down, while `/ping`
-  and `/health/alive` still answer `200`. LDS must then be stopped and started again.
+`employees(first: 1, after: "kari")` gives `per`. Read backwards, its edges have the order that a page of a list of
+documents read backwards has; see [Pages](#pages).
 
 ### A link to a document that is not there
 
@@ -975,9 +962,8 @@ parent type 'Garage'
 The link is resolved at the time of the query. When the company is written later, the same query gives it from
 the valid time of its first version.
 
-Not finished: with the documents in memory or in PostgreSQL, a link to a document that is not there still takes a
-place in a page of a list of links. `friends(last: 1)` of `nils` gives no edge, and `first: 2` can give one edge
-when the list has more.
+A link to a document that is not there takes no place in a page: `friends(last: 1)` of `nils` gives `kari`, with
+`false` for both `hasNextPage` and `hasPreviousPage`.
 
 ### A list of links without pages, and a link to a union
 
@@ -1219,16 +1205,21 @@ have `reverseOwnerFavourite`, `reverseOwnerPets` and `reverseOwnerAnimals`:
 }
 ```
 
-Not finished: the pages of a list of links to a union are wrong, and the same request does not always get the same
-answer. With the three pets above, `pets(first: 2)` gave `fido` and `tom` and left out `rex`, and `pets(first: 1)`
-gave `tom` at one time and `fido` at another. `hasNextPage` and `hasPreviousPage` were `false` for every page. Read
-such a list without arguments.
+A list of links to a union is read in pages as any list of links is, the documents of every entity type of the union
+together in the order of their ids: `pets(first: 2)` gives `fido` and `rex`, with `hasNextPage` `true`, and
+`pets(first: 1, after: "rex")` gives `tom`.
 
 ### Links in a part of a document
 
-Not finished: a link in an embedded object (a field with `@link` in an embedded type) works only in part. A link to one
-document is read as described above. A list of links gives `null` and an error. The field LDS adds for the reverse link
-of such a link never gives a document. Its name holds the field of the embedded object too: a link `car` in the
+A link in an embedded object (a field with `@link` in an embedded type) is followed as a link of the document is. A
+link to one document gives that document. A list of links is a connection with the four arguments of
+[Pages](#pages), in the order of the ids, and a link to a document that is not there is left out of it. With the
+model above and `rooms: Int`, `car: Car @link` and `garage: [Car] @link` in `Place`, an owner whose `home` held
+`"garage": ["/Car/c3", "/Car/zz", "/Car/a1", "/Car/b2"]` got the edges `a1`, `b2` and `c3` from `garage`, and `b2`
+from `garage(first: 1, after: "a1")`.
+
+Not finished: the field LDS adds for the reverse link of such a link never gives a document, and its edges have the
+embedded type as the type of their node. Its name holds the field of the embedded object too: a link `car` in the
 field `home` of `Owner` gives `reverseOwnerHomeCar`.
 
 ## Read at a time
@@ -1407,16 +1398,9 @@ the type of its field:
 Not finished: an object or a list in an `ID` field comes out as a text LDS makes of it that is not JSON: `{"a": 1}`
 comes out as `"{a=1}"`.
 
-Not finished: the fields of an embedded object that a field holds alone, such as `home: Place`, are not checked when
-the document is written; those of a list of embedded objects are. See [Shapes that do not work as
-written](model.md#shapes-that-do-not-work-as-written).
-Such a value that is not of the type of its field is `null` in the answer, and the answer has an error. The text
-`"many"` in `home.rooms`, an `Int`, gives this one, and the number `1.5` gives the same with `'Double'` at its end:
-
-```
-Can't serialize value (/OwnerById/home/rooms) : Expected a value that can be converted to type 'Int' but it was a
-'String'
-```
+The fields of an embedded object are checked in the same way, whether a field holds one embedded object, such as
+`home: Place`, or a list of them: the text `"many"` in `home.rooms`, an `Int`, is refused with
+`Schema validation error: [$.home.rooms: string found, integer expected]`.
 
 The time of a query is not a GraphQL argument, and no field takes a `DateTime` as an argument. See [Read at a
 time](#read-at-a-time).

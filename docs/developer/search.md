@@ -57,11 +57,10 @@ GraphQL schema as its model (see [How a provider is found](#how-a-provider-is-fo
 | `linked-data-store-index-queue-postgres` | `io.descoped.lds.index.queue.postgres` | `io.descoped.lds.core.search.queue.postgres` | The index queue `postgres`: `PostgresIndexQueueProvider` makes it, `PostgresIndexQueue` is the queue, in the table `lds_index_queue`. |
 
 The interface module depends on `linked-data-store-persistence-provider-api` (a hit is a `DocumentKey`) and on
-RxJava 3, and `requires transitive` both. Its POM and its `module-info.java` also name Jackson 3
-(`tools.jackson.core`, `tools.jackson.databind`), which no class of the module uses. The POM of the Solr module names
-the interface module, the persistence interface, `solr-solrj` and SLF4J. Its `module-info.java` also requires Jackson 3
-(it writes the schema it puts in) and RxJava 3, which reach it only through the POMs of the two interface modules. The
-queue module depends on the interface module, HikariCP, the PostgreSQL JDBC driver and SLF4J.
+RxJava 3, and `requires transitive` both. The POM of the Solr module names the interface module, the persistence
+interface, Jackson 3 (`jackson-databind`, with which it writes the schema it puts in), `solr-solrj` and SLF4J. Its
+`module-info.java` also requires RxJava 3, which reaches it through the POMs of the two interface modules. The queue
+module depends on the interface module, HikariCP and the PostgreSQL JDBC driver.
 
 Core depends on the interface module only. The server module (`linked-data-store-server`) brings the Solr provider
 and the PostgreSQL queue. These classes of core use the interface; they belong to core and are named here to show
@@ -82,8 +81,9 @@ in [GraphQL](core-graphql.md), and the start and the stop of LDS in [the applica
 | `Readiness` | The checks `search` and `indexQueue` of `/health/ready`. |
 | `GraphQLSchemaBuilder`, `AddSearchTypesVisitor`, `RegistrySetupVisitor` | Add the field `Search` to the GraphQL schema when there is an index, and give it its fetcher. |
 | `QueryConnectionFetcher` | The fetcher of `Search`: it asks the index, and reads every hit from storage at its version. |
-| `TestSearchIndex`, `SimpleSearchIndex` | A provider `testSearchIndex` that keeps the entries in a map in memory, for the tests of core. |
 
+The tests of core have a provider of their own, `testSearchIndex` (`TestSearchIndex` and `SimpleSearchIndex`, and
+the file in `META-INF/services` that names it, all in the tests of core), which keeps the entries in a map in memory.
 `SimpleSearchIndex` keeps the entries and finds them at a moment as the Solr index does. It matches the words more
 simply: an entry matches when one of its texts holds the words as they are written, in any case, and `*:*` matches
 every entry. A test of core that searches therefore says nothing about the stems or the folded letters of Solr.
@@ -149,8 +149,9 @@ An `Entry` is an update with its place in the queue (`sequence`) and the number 
 
 `IndexQueueProvider` makes a durable queue. Its `providerId()` is the name of the transaction log provider whose
 store it shares (`postgres`), and `indexQueue(configuration)` makes the queue and creates what it is kept in when
-that is missing. Its `configurationKeys()` names the keys it reads (for `postgres`, those of
-`txlog.config.postgres.driver.*`); nothing in core calls it.
+that is missing. Its `configurationKeys()` names the keys it reads (for `postgres`, five of
+`txlog.config.postgres.driver.*` and `txlog.rawdata.provider.initialization.max-wait-seconds`); nothing in core
+calls it.
 
 ## How a provider is found
 
@@ -194,9 +195,6 @@ has `@domain` and is searched (not `@domain(searchable: false)`), and adds
 searched, there is no `Search` field. `AddConnectionVisitor` then gives the field the paging arguments (`first`,
 `after`, `last`, `before`) and the type `SearchResultConnection`. `RegistrySetupVisitor` finds the field by the
 applied directive `search` and gives it a `QueryConnectionFetcher`.
-
-`TestSearchIndex` is in the main code of core and in its `module-info.java`, but its `META-INF/services` file is
-among the test resources of core. A running LDS does not find it.
 
 ## What the index is given: `IndexEntries`
 
@@ -251,8 +249,11 @@ round is scheduled on the worker's thread again. It works in rounds:
    is opened and closed on its own thread: the memory store holds a lock of the thread that opened a transaction.
    `IndexEntries` makes the entry. A deletion is an entry of its own. An update of an entity type that is not
    searched gives no entry, and nor does one whose document has no version in storage up to the update's version.
-   Storage is read as of the version, so when it lacks that exact version, the newest one before it is sent under
-   the update's version.
+   Storage is read as of the version; when what it gives is a version before the update's (a store restored from
+   before the update), there is no entry either, and the log warns `Storage does not have the version <version> of
+   <namespace>/<entity>/<id>, only versions before it: it is not sent to the search index`. The versions are
+   compared to the microsecond, the finest time every store keeps (`holdsTheVersion`). An update without an entry is
+   removed from the queue unsent.
 3. It sends the entries of the batch in one `put`, and removes the updates when the index has taken them.
 4. When the index does not take a batch of several updates, the log warns `The search index did not take a batch
    of <n> updates; each is tried alone: <error>`, and each is sent alone, so that one update the index refuses
@@ -264,14 +265,19 @@ round is scheduled on the worker's thread again. It works in rounds:
 5. A round that took updates is followed by the next at once; one that took none by the next after 200 ms
    (`INDEX_QUEUE_POLL`). A round that fails is logged, and the next follows after 200 ms.
 
-When LDS stops, the worker lets the round that runs finish, within the time of the stop, and starts no other. What
-it had taken and not removed is taken again after the lease.
+When LDS stops, the worker lets the round that runs finish, within the time of the stop, and starts no other. Then
+its thread is interrupted, also when the wait for the round is interrupted, and gets a second to end
+(`Pools.GRACE`). What it had taken and not removed is taken again after the lease.
 
 ### The queue in PostgreSQL
 
 `PostgresIndexQueue` keeps the updates in the table `lds_index_queue` of the database of the transaction log
-(`txlog.config.postgres.driver.*`), with a pool of four connections (`lds-index-queue`). The provider creates the
-table and its indexes at start when they are missing (`init-queue.sql`):
+(`txlog.config.postgres.driver.*`: the host, the port, the user, the password and the database), with a pool of
+four connections (`lds-index-queue`). The queue is made before the transaction log, and waits for the database as
+the transaction log does: HikariCP takes the first connection before it gives the pool, and tries again, about once
+a second, for `txlog.rawdata.provider.initialization.max-wait-seconds` (one try when the key is missing or 0; a value
+that is not a number stops the start). The provider creates the table and its indexes at start when they are
+missing (`init-queue.sql`):
 
 ```sql
 CREATE TABLE IF NOT EXISTS lds_index_queue (
@@ -414,7 +420,8 @@ storage no longer holds, and the next rebuild removes it; an entry removed by mi
 same request removes, in every namespace, every entry in a form the index no longer writes. A queue that is never
 empty puts the
 clean-up off, and the log says so every five minutes with the lag of the queue. A rebuild that is stopped leaves
-the old entries.
+the old entries. Its stop waits, within the time of the stop, for the read transaction to be closed; then its
+thread is interrupted (`Pools.stop`).
 
 The log of a rebuild, from LDS in memory whose store was emptied by a restart, each line shortened to its level,
 class and message, and a long message wrapped here:
@@ -732,9 +739,10 @@ These are from the rules of the project (see [the invariants](architecture.md#th
 
 The Solr provider has one test class, `SolrSearchIndexTest` (JUnit 6, AssertJ), on a real Solr 10 that
 Testcontainers starts, so it needs Docker. `Solr10` starts one container of `solr:10.1` with
-`solr-precreate lds-index` and an idle timeout of 2 seconds, and waits until `/solr/lds-index/admin/ping` answers
-200. Each test writes in a namespace of its own. A write is searchable within the second of `commitWithin`, so a
-test that waits for it searches every 100 ms for at most 30 seconds (`awaitHits`, with Awaitility). It holds:
+`solr-precreate lds-index` and an idle timeout of 2 seconds, and waits until a query of no rows on the core
+(`/solr/lds-index/select?q=*:*&rows=0`) answers 200. Each test writes in a namespace of its own. A write is
+searchable within the second of `commitWithin`, so a test that waits for it searches every 100 ms for at most 30
+seconds (`awaitHits`, with Awaitility). It holds:
 
 - the moment: of each document the version valid at it is searched; `history` gives every matching version; a
   hit has the key of the version that matched; a version is kept to the nanosecond;
@@ -757,7 +765,8 @@ The PostgreSQL queue has `PostgresIndexQueueTest` (JUnit), on a real PostgreSQL 
 name of the transaction log provider; an update is held until it is removed, and comes back with the zone of its
 version; updates are taken in order, at most the number asked, and not again while the lease lasts; two LDS on one
 database take different updates; an update put off waits and has one attempt more; the lag, also of a full queue;
-the queue is kept when LDS stops, and the table is made once.
+the queue is kept when LDS stops, and the table is made once; the queue waits for a database that is not up yet,
+and without a wait a database that cannot be reached stops the start at once.
 
 The interface module has no tests.
 
@@ -765,13 +774,13 @@ Tests in core:
 
 | Test | What it checks |
 |---|---|
-| `IndexEntriesTest` | Each text in the language of its code and the rest in none; a link, a date and a time are not text; a type not searched has no entry; a code in any case and with a region. |
-| `IndexQueueWorkerTest` | A written document is sent as storage holds it at its version, and the update removed; the read of a round leaves the store free for the next write; a delete is sent as a delete; an update whose document storage does not have is removed unsent; a round sends at most a hundred in one batch; while the index is down the updates stay, are put off and then sent; an update the index refuses does not hold back the others; the wait doubles from a second to a minute. |
-| `IndexQueueWorkerLifecycleTest` | The worker sends nothing before it is started; a stop lets the round that sends finish; after a stop nothing is sent and its thread has ended; a queue that fails does not stop it. |
+| `IndexEntriesTest` | Each text in the language of its code and the rest in none; a link, a date and a time are not text, also in a single embedded object; a type not searched has no entry; a code in any case and with a region. |
+| `IndexQueueWorkerTest` | A written document is sent as storage holds it at its version, and the update removed; the read of a round leaves the store free for the next write; a delete is sent as a delete; an update whose document storage does not have is removed unsent, and so is one of a version storage does not have, without the version before it; a version is compared to the microsecond; a round sends at most a hundred in one batch; while the index is down the updates stay, are put off and then sent; an update the index refuses does not hold back the others; the wait doubles from a second to a minute. |
+| `IndexQueueWorkerLifecycleTest` | The worker sends nothing before it is started; a stop lets the round that sends finish; after a stop nothing is sent and its thread has ended; a stop that is interrupted while a round sends still ends the worker; a round that holds the thread holds the stop no longer than it is told; a queue that fails does not stop it. |
 | `MemoryIndexQueueTest` | Order, lease, put off, lag. |
-| `IndexRebuildTest` | Every version of every entity type is added, the deleted ones included; an empty store adds nothing; storage is read only as fast as the queue takes; a stop, or a queue that fails, ends the rebuild and the store takes writes again; a rebuild is started once, and not after a stop; the worker sends what the rebuild adds and the index is never cleared; the entries not sent again are removed when the queue is empty, and not before. |
+| `IndexRebuildTest` | Every version of every entity type is added, the deleted ones included; an empty store adds nothing; storage is read only as fast as the queue takes; a stop, or a queue that fails, ends the rebuild and the store takes writes again; a rebuild is started once, and not after a stop; a store that holds the thread holds the stop no longer than it is told; the worker sends what the rebuild adds and the index is never cleared; the entries not sent again are removed when the queue is empty, and not before. |
 | `SearchWaitTest` | A write waits until the queue holds no update of its document, then is made searchable; the answer says whether a search finds it; the longest wait; a write is answered when the index cannot make it searchable; another write of the document does not wait for its search; a write past the most that may wait is answered at once; at least one write may wait. |
-| `SimpleSearchIndexTest` | No words find nothing; a letter with its accent as a mark of its own; a negative age is refused. |
+| `SimpleSearchIndexTest` | The index in memory of the tests: no words find nothing; a letter with its accent as a mark of its own; a negative age is refused. |
 | `QueryConnectionFetcherTest` (JUnit) | The places of the index a range asks for, the cursors of a page; a hit is read at the version that matched. |
 | `QueryConnectionCursorTest` (TestNG) | A cursor is read back as the place it was made from. |
 | `SearchIndexConfiguratorTest` (TestNG) | A provider is loaded by its name, none when search is off, and a name no provider has fails. |
@@ -801,11 +810,4 @@ of each document, so its cost grows with the history. That cost has not been mea
 Not finished: nothing in core calls `SearchIndexProvider.configurationKeys()` or
 `IndexQueueProvider.configurationKeys()`.
 
-Not finished: `TestSearchIndex` and `SimpleSearchIndex` are in the main code of core, not in its tests.
-
-Not finished: the comment above `search.index.provider` in `application-defaults.properties` of core says the
-value is the class name of a provider. The value is the name `getProviderId()` answers.
-
-Not finished: the interface module names Jackson 3, which no class of it uses, and has test dependencies (TestNG,
-AssertJ, JSONassert) that no test uses. The Solr module, which uses Jackson 3, gets it only through the POMs of the
-interface module and the persistence interface.
+Not finished: the interface module has test dependencies (TestNG, AssertJ, JSONassert) that no test uses.

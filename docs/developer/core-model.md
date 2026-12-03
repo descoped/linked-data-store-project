@@ -75,18 +75,24 @@ flowchart LR
 `UndertowApplication.initializeUndertowApplication` reads the model first, before persistence, sagas and HTTP.
 
 1. When `graphql.schema` is not empty, the GraphQL file is the model. `parseSchemaFile` looks for the path on the
-   class path first (`ClassLoader.getSystemResource`) and then as a file. `GraphQLSchemaBuilder.parseSchema` makes
+   class path first (`getResource` of the system class loader, in a folder or in a jar, read in UTF-8) and then as
+   a file. `GraphQLSchemaBuilder.parseSchema` makes
    a schema of it, `GraphQLToJsonConverter.createSpecification` makes the JSON Schemas, and
    `createJsonSpecification` reads each of them with `JsonSchemaBuilder` and builds the specification.
    `specification.schema` is not looked at. This is so also when `graphql.enabled` is `false`: that key only decides
    whether the GraphQL API is served.
-2. Otherwise `specification.schema` is split at every comma (the parts are not trimmed) and given to
+2. Otherwise `specification.schema` is split at every comma, each part without the spaces around it
+   (`specificationSchemaFiles`), and given to
    `JsonSchemaBasedSpecification.create`. A part that is a folder gives every file in it whose name ends in `.json`,
    in any case of the letters; folders inside it are not read. Any other part is one file, read from the file
    system when it exists and else from the class path (`FileAndClasspathReaderUtils.readFileOrClasspathResource`);
    a folder is looked for in the file system only, never on the class path. A part that is neither stops the
    start with an `IllegalArgumentException` (`Unable to find resource: ` and the part). The name of the entity type
-   is the name of the file without its last five characters.
+   is the name of the file without its last five characters. A file whose root is an object without `$ref` stops
+   the start with an `IllegalArgumentException` that names the file and the `$ref` it needs, since such a file
+   would validate nothing (`JsonSchemaBasedSpecification`, `JsonSchemaFileRootTest`): `The JSON Schema file
+   js/Thing.json has no "$ref" at its root. It names the definition of the entity type Thing: "$ref":
+   "#/$defs/Thing"`.
 3. A model with no entity type stops the start at once, before the persistence provider is started and given
    time to come up (`UndertowApplication.initializeUndertowApplication`), with an `IllegalStateException` that
    names the model: when both keys are empty (`No model is given: ...`), when `specification.schema` names only
@@ -172,12 +178,14 @@ in the next section. What comes out:
 | an enum | `{"type": "string", "enum": [...]}`, the values in the order of their names |
 | `[String]` | `{"type": "array", "items": {"type": "string"}}` |
 | a list of another scalar | `{"type": "array", "items": ...}` with the items of the type of the scalar. The keywords of the scalar but `type` are written on the field as well (`"format": "date"` on `[Date]`, `minimum` and `maximum` on `[Int]`), where the validator applies them to no array. |
-| a list of an enum | `{"type": "string", "enum": [...]}`, as a single enum, so an array there is refused (`$.kinds: array found, string expected`). When the walk of the type has met the enum before (`kind: Kind!` before `kinds: [Kind]`), `{"type": "array"}`. |
-| an embedded type (a type without `@domain`) | no `type` and no `$ref`: any value is valid. The type is still written as a definition in `$defs`. |
+| a list of an enum | `{"type": "array", "items": {"type": "string", "enum": [...]}}`: a list of its names |
+| an embedded type (a type without `@domain`) | `{"$ref": "#/$defs/Address"}`, and the type as a definition in `$defs` |
 | a list of an embedded type | `{"type": "array", "items": {"$ref": "#/$defs/Address"}}`, and the type as a definition in `$defs` |
 | an entity type with `@link` | `{"type": "string"}` and beside it `_link_property_<field>` with the entity type as its one property |
 | a list of an entity type with `@link` | `{"type": "array", "items": {"type": "string"}}` and beside it `_link_property_<field>` |
 | a union with `@link`, or a list of one | as a link to an entity type, with one property in `_link_property_<field>` for each member of the union |
+| a list of a union of entity types, without `@link` | a list of links, with one property in `_link_property_<field>` for each member |
+| a field with `@reverseLink` | no property: a reverse link is found from the documents that link to this one, and is not held in it |
 
 So a value GraphQL cannot give back is refused when it is written: an `Int` out of the range of 32 bits, a `Date`
 that is no date. With a model of one entity type `Measure` that has a field of each scalar (`count: Int`,
@@ -229,7 +237,7 @@ curl -s 'http://localhost:19106/ns/Person?schema'
     "Person": {
       "type": "object",
       "properties": {
-        "address": {"displayName": ""},
+        "address": {"displayName": "", "$ref": "#/$defs/Address"},
         "born": {
           "type": "string",
           "format": "date-time",
@@ -301,20 +309,18 @@ is exact but not always what the schema file says:
 - **A list of an entity type without `@link`** is written as a list of links when that entity type has no field
   whose type is an entity type. When it has (`jobs: [Job]`, and `Job` has `boss: Person`), the field is written
   as `"type": "object"` with two properties for each field of that entity type whose type is a list without `!`
-  after it: an array of texts, and a `_link_property_<field>` that names the type of the items, whatever that
-  type is (`String` also). When the items are a list or end in `!` (`[[String]]`, `[String!]`), the start ends
-  with a `NullPointerException`. A document with an array there is refused
-  (`$.jobs: array found, object expected`). A field with `@reverseLink` written in the file is such a list. A
-  second list of the same entity type in the type has no type.
-- **`[Entity!]` with `@link`** is written as a list of links when the entity type has no field of an entity type,
-  and as `{"type": "object", "properties": {}}` without `_link_property_<field>` when it has. `[Entity]` with
-  `@link` is always a list of links. `[Entity!]` with `@link` is walked as a field without `@link`, so a second
-  `[Entity!]` field of the same entity type in the type, with `@link` or without, has no type and no
-  `_link_property_<field>`: it is no link.
+  after it, whatever its items are (`[String!]`, `[[String]]`): an array of texts, and a `_link_property_<field>`
+  that names the type inside the list, whatever that type is (`String` also). A document with an array there is
+  refused (`$.jobs: array found, object expected`). A field with `@reverseLink` written in the file is such a list
+  here, though the entity type's own schema has no property for it. A second list of the same entity type in the
+  type has no type.
+- **`[Entity!]` with `@link`** is a list of links, as `[Entity]` with `@link` is, and so is every such field of a
+  type (`GraphQLModelValidationTest`).
 - **A union without `@link`** is written as a link to one member: the last by name of the members that the walk has
   not met before (with `union Thing = Job | House`, `c: Thing` links to `Job`, and to `House` when a field
   `a: Job` comes before it). A second field of the same union without `@link` has no type. A list of a union
-  without `@link` is written as the single field is, as a link to one member, so an array there is refused
+  without `@link` whose members are all entity types is a list of links to every member. A list of a union with a
+  member without `@domain` is written as the single field is, as a link to one member, so an array there is refused
   (`$.things: array found, string expected`); it is `{"type": "array"}` when the walk has met the union, or every
   member of it, before.
 - **A field whose type is an interface** has no type. The fields of the interface are written into the definition
@@ -428,21 +434,23 @@ root ROOT [object]
         languageText EMBEDDED [string]
     founded EMBEDDED [string]
     name EMBEDDED [string] required
+  Address EMBEDDED [object]
+    city EMBEDDED [string] required
+    street EMBEDDED [string]
   Person MANAGED [object]
     address EMBEDDED [object]
+      city EMBEDDED [string]
+      street EMBEDDED [string]
     born EMBEDDED [string]
     employer REF [string] links to [Company]
     friends REF [array] links to [Person]
       items: [string]
     name EMBEDDED [string] required
-  Address EMBEDDED [object]
-    city EMBEDDED [string] required
-    street EMBEDDED [string]
 ```
 
-`address` has no properties here because the converter wrote no `$ref` for a single embedded type (see above).
-The files `*.specification.txt` in `src/test/resources/graphql-golden` show the specification of other models in
-full.
+`address` is the element of the definition `Address`, which its `$ref` names, so a path into it (`address/city`) is
+a part of the document and the validator checks it. The files `*.specification.txt` in
+`src/test/resources/graphql-golden` show the specification of other models in full.
 
 Who reads the specification: `ResourceContext` (which path is a document, a part of one, or a link),
 `LinkedDocumentValidator`, `ReferenceJsonHelper`, the saga adapter that writes a document (it gives it to the
@@ -629,7 +637,11 @@ All are in `linked-data-store-core/src/test`.
 | `GraphQLToJsonConverterTest` | TestNG | The conversion of `spec/abstract/graphqlschemas/schema.graphql`: dialect, `$ref`, `displayName`, `required`. |
 | `JsonSchemaBasedSpecificationTest`, `SpecificationJsonSchemaBuilderTest` | TestNG | That link fields are `REF` and others `EMBEDDED`, and the count of elements of each type for `spec/agent/Agent.json`. |
 | `LinkedDocumentValidatorTest` | TestNG | Links to the right and the wrong entity type, single and in an array, with `spec/schemas`. |
-| `ModelAtStartTest` | JUnit | A model with no entity type is refused at once, with its three texts; a namespace and an entity type within the limits are taken, and one past them refused, counted in bytes. |
+| `ModelAtStartTest` | JUnit | A model with no entity type is refused at once, with its three texts; a namespace and an entity type within the limits are taken, and one past them refused, counted in bytes; the files of `specification.schema` are taken without the spaces around their commas. |
+| `JsonSchemaFileRootTest` | JUnit | A JSON Schema file with the `$ref` of its entity type is read; one without `$ref` at its root, also one with its schema at its root, is refused with a text that names the file. |
+| `GraphQLModelFileTest` | JUnit | The GraphQL file is read from the class path, in a jar or in a folder, and from the file at the path otherwise. |
+| `GraphQLModelValidationTest` | JUnit | What a document of a GraphQL model is checked for: a single field of an embedded type as a list of them is, a list of an enum as a list of its names, a list of a union of entity types as a list of links, a list of an entity type held as an object whose fields have wrapped items, no property for a `@reverseLink`, every `[Entity!]` with `@link` a link. |
+| `SingleEmbeddedObjectTest` | TestNG | Through HTTP: an embedded object a field holds alone is checked as its type says, and a field of it is a part of the document. |
 | `NamespaceSchemaTest`, `ManagedResourceHandlerTest` | TestNG | `?schema` on the namespace and on an entity type, and the 400 for a document that is not valid, through HTTP. |
 
 The tests that go through HTTP take their server from `TestServerListener`, which reads
@@ -657,11 +669,6 @@ and ask `?schema`.
 Not finished: the converter does not write what the GraphQL schema says for the shapes listed under "What follows
 from the walk of a GraphQL schema". The golden files hold several of them, so a correction changes expected files.
 
-Not finished: a single field of an embedded type gets no `$ref` from the converter. Such a field is not
-validated, its links are not checked, and a path into it is refused (`Not a valid path element: "street"`). With
-`home: Place` and `places: [Place]` in one entity type, a `home` with `"city": 7` was written, and a `places` item
-without `city` was refused (`$.places[0]: required property 'city' not found`).
-
 Not finished: the links inside the items of an array of objects are not checked. `SpecificationTraversal` walks
 `getProperties` and not `getItems`, so `LinkedDocumentValidator` never comes to them. A document with
 `"homes": [{"city": "Oslo", "registeredBy": "no link at all"}]` is written, where `registeredBy` is a link field of
@@ -679,9 +686,8 @@ validation another. The order in which a folder is read is the order the file sy
 
 Not finished: a file model is not checked for being usable. An entity type whose file has no `$defs`, or whose
 file name is not the name of its definition, is listed by `?schema` and every request to it is answered
-`Not a managed resource name`. A file without `$ref` at its root is read, and its documents are then not
-validated. A file given by name that does not end in `.json` loses its last five characters all the same
-(`Firm.schema` becomes the entity type `Firm.s`).
+`Not a managed resource name`. A file given by name that does not end in `.json` loses its last five characters all
+the same (`Firm.schema` becomes the entity type `Firm.s`).
 
 Not finished: a definition that holds itself, directly or through others, ends the start with a
 `StackOverflowError`. This is so for `$ref` in a file and for embedded types in a GraphQL schema
@@ -695,8 +701,7 @@ writes every list field of the entity type into it as a list of links, with `_li
 type of the items, also for `[String]`. The other fields are left out, so they are not checked, and a list is
 refused. The specification makes the field `EMBEDDED`, since it has no `_link_property_support`, so the REST API
 reaches it and the links in it by path. The GraphQL schema keeps the field as a list of the entity type, and a
-query of it is answered with `type mismatch error, expected type LIST`. The start ends with a
-`NullPointerException` when the items of such a list field are a list or end in `!` (`[[String]]`, `[String!]`).
+query of it is answered with `type mismatch error, expected type LIST`.
 
 Not finished: a list of links to an interface gets a JSON Schema and a specification, and the GraphQL schema is
 then refused with a `ClassCastException` (`GraphQLSchemaGoldenTest.aListOfLinksToAnInterfaceIsRefusedAsItWas`).

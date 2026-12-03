@@ -99,7 +99,7 @@ There is one table. One row is one leaf value of one version of one document.
 | `namespace` | `varchar`, collation `POSIX`, not null | The namespace of the document. |
 | `entity` | `varchar`, collation `POSIX`, not null | The [entity type](../glossary.md#entity-type) of the document, for example `Person`. |
 | `id` | `varchar`, collation `POSIX`, not null | The id of the document. |
-| `version` | `timestamp(3) with time zone`, not null | The [valid time](../glossary.md#valid-time) of this version. An instant with millisecond precision. |
+| `version` | `timestamp(6) with time zone`, not null | The [valid time](../glossary.md#valid-time) of this version. An instant with microsecond precision. |
 | `path` | `varchar`, collation `POSIX`, not null | The path of the value in the document, with the array positions taken out: the value at `$.friends[1]` has the path `$.friends[]`. Empty in a [tombstone](../glossary.md#tombstone). |
 | `indices` | `integer[]`, not null | The array positions that were taken out of the path, in order: `{1}` for `$.friends[1]`. `{}` when the path has no array. |
 | `type` | `smallint`, not null | The kind of value, a code of `FragmentType`: 0 `NULL`, 1 `DELETED`, 2 `EMPTY_OBJECT`, 3 `EMPTY_ARRAY`, 4 `STRING`, 5 `NUMERIC`, 6 `BOOLEAN`. |
@@ -140,7 +140,7 @@ docker exec pg psql -U lds -d lds -X -c '\d fragment'
  namespace | character varying           | POSIX     | not null |
  entity    | character varying           | POSIX     | not null |
  id        | character varying           | POSIX     | not null |
- version   | timestamp(3) with time zone |           | not null |
+ version   | timestamp(6) with time zone |           | not null |
  path      | character varying           | POSIX     | not null |
  indices   | integer[]                   |           | not null |
  type      | smallint                    |           | not null |
@@ -267,11 +267,11 @@ is accepting TCP/IP connections.
 When PostgreSQL and LDS were started together, the second attempt succeeded and LDS started (see
 [The examples in this document](#the-examples-in-this-document)).
 
-`PersistenceConfigurator` catches every `RuntimeException` and does not look at what failed. A wrong password, a
-database that does not exist and a port that is not a number are tried again in the same way until the wait is
-over. With a wait of 3 seconds, a wrong password and the port `notanumber` each gave a few attempts (three to
-five, as the waits fell), and LDS then ended with the exception of the last attempt
-(`password authentication failed for user "lds"`, `NumberFormatException: For input string: "notanumber"`).
+A wrong password and a database that does not exist are tried again in the same way until the wait is over, and
+LDS then ends with the exception of the last attempt (`password authentication failed for user "lds"`). A port
+that is not a number is a fault of the configuration, which no later attempt mends: `PostgresDbInitializer.port`
+throws `IllegalArgumentException` (`postgres.driver.port is not a number: <value>`), and the start stops at once
+(`StartAttempts` in core). Spaces around the port are left out (`PostgresPortTest`).
 
 ## Writing
 
@@ -288,9 +288,12 @@ INSERT INTO fragment(namespace, entity, id, version, path, indices, type, value)
 For each fragment, `WriteBatch.add` does this:
 
 1. It refuses a fragment whose offset is not 0.
-2. The first time it sees a document version (`DocumentKey`: namespace, entity type, id and valid time), it adds
-   one `DELETE` for that version to the delete batch. So a version that is written again is replaced whole: a
-   value that the new document does not have is gone.
+2. When a document begins (its `DocumentKey`, namespace, entity type, id and valid time, is not the one before),
+   it adds one `DELETE` for that version to the delete batch. So a version that is written again is replaced
+   whole: a value that the new document does not have is gone. When this write has already written that version
+   as it is stored (namespace, entity type, id and the instant to the microsecond, so a time in another zone or
+   less than a microsecond apart is the same version), it first sends the batches it holds: the rows written of
+   the version so far are in the table, the `DELETE` removes them, and the last document is kept.
 3. It splits the path into the path without positions and the positions (`Fragment.computeIndexUnawarePath`).
 4. It adds one `INSERT` to the insert batch.
 5. After every 100 inserts (`WRITE_BATCH_SIZE`) it sends the batches: first the deletes that wait, then the
@@ -300,9 +303,11 @@ When the stream ends, `WriteBatch.complete` sends what is left. Both statements 
 also when it fails. The write does not commit; the transaction of the caller does.
 
 The 100 counts the inserts of the whole write, not of one document. A document with 151 values was written as
-one `DELETE` and 151 `INSERT` in the log of PostgreSQL. `WriteBatch` keeps the `DocumentKey` of every document
-version it has seen until the write ends (`deletedDocuments`), so the memory of one write grows with the number
-of document versions in it.
+one `DELETE` and 151 `INSERT` in the log of PostgreSQL. `WriteBatch` keeps every document version it has written
+until the write ends (`writtenVersions`), so the memory of one write grows with the number of document versions
+in it. `PostgresProviderTest.aVersionWrittenTwiceInOneWriteIsTheLastOne` writes one version twice in one write,
+the second time half a microsecond later, in another zone, and after another document, and reads the last one
+back.
 
 A statement that fails in `WriteBatch.add` (a batch that is sent after 100 inserts) reaches the caller as
 `PersistenceException`. One that fails in `WriteBatch.complete` (the last batch) reaches the caller as the
@@ -349,10 +354,10 @@ with only an upper bound is read from the end, also without a limit.
 | `find` | The rows of every document whose version valid at the snapshot holds the given value at the given path. Same order, bounds and limit as `readAll`. |
 | `hasNext`, `hasPrevious` | `readAll` with the range `Range.firstAfter(1, id)` or `Range.lastBefore(1, id)`; the answer is whether a row came. Nothing calls these two: the bridge has its own, and no test calls them. |
 
-Through LDS, `readVersions` and the `find` of a value search are given the range without its limit
-(`Range.unlimited`), and the bridge applies the limit itself, after it has left out what it does not give (see
-[Versions](#versions) and [Links and `find`](#links-and-find)). The limit is on the statement only for `readAll` (a
-list, and the bridge's `hasNext` and `hasPrevious`) and for the `find` of the documents that link to one.
+Through LDS, `readVersions` and every `find` are given the range without its limit (`Range.unlimited`), and the
+bridge applies the limit itself, after it has left out what it does not give (see [Versions](#versions) and
+[Links and `find`](#links-and-find)). The limit is on the statement only for `readAll` (a list, and the bridge's
+`hasNext` and `hasPrevious`).
 
 `read` is one statement with a subquery for the version. This is the statement of a `GET /ns/Person/ola`, from
 the log of PostgreSQL (wrapped here):
@@ -440,13 +445,14 @@ that requested it, and the JDBC call blocks that thread. These are the things to
 - A request for zero or fewer rows ends the stream with `onError(IllegalArgumentException)`, with the message
   `requested amount must be > 0`, and nothing follows it.
 - A publisher that is given no result set (null) signals `onSubscribe` and then `onError`
-  (`NullPointerException`). The Reactive Streams TCK uses that as its failed publisher.
+  (`NullPointerException`), once, also when the subscriber asks for rows inside `onSubscribe`. The Reactive
+  Streams TCK uses that as its failed publisher.
 - The end is seen only when a row is requested that is not there: `onComplete` follows the `ResultSet.next()`
-  that returns false. A subscriber that requests exactly as many rows as the result has gets no `onComplete`
-  until it requests one more.
+  that returns false, and nothing follows it, not the error of a later request either. A subscriber that requests
+  exactly as many rows as the result has gets no `onComplete` until it requests one more.
 - An exception of `ResultSet.next()` goes to `onError` as it is (a `SQLException`), unless the subscription was
   cancelled. An exception that `onNext` throws cancels the subscription and goes to `onError` of the same
-  subscriber.
+  subscriber. An error is the last signal: the subscription is cancelled first, so no second error follows.
 
 A list of 15 rows (`GET /ns/Company`) shows the cursor in the log of PostgreSQL: the statement is run once with a
 named cursor (`C_6`), which gives the first ten rows, and then fetched from once.
@@ -468,14 +474,21 @@ none after a read to the end, none after a stream that is cancelled after its fi
 
 ### Versions
 
-A version is stored and compared as an instant, cut to whole milliseconds (`PostgresPersistence.instantOf`). The
-zone a time was given in is not stored. A version is read back as a time in `Etc/UTC`. The snapshot of a read is
-cut the same way.
+A version is stored and compared as an instant, cut to whole microseconds (`PostgresPersistence.instantOf`), which
+is what the column holds. It is cut in Java, because PostgreSQL would round a finer time. The zone a time was
+given in is not stored. A version is read back as a time in `Etc/UTC`. The snapshot of a read is cut the same way.
 
-A document written with `timestamp=2020-01-01T00:00:00.123456Z` was stored with the version
-`2020-01-01 00:00:00.123`. A read with `timestamp=2020-01-01T00:00:00.1234Z` found it, and a read with
-`timestamp=2020-01-01T00:00:00.122Z` answered 404. A document written with
+Versions three and four microseconds after a first one are three versions, each read back with its own time, and
+a read 2.999 microseconds after the first gives the first
+(`PostgresProviderTest.versionsAMicrosecondApartAreKeptAndReadBack`). A document written with
 `timestamp=2021-06-01T12:00:00+02:00` was stored with the version `2021-06-01 10:00:00` UTC.
+
+Not finished: `init-db.sql` creates the table only when it is missing, and does not change one that is there. A
+`fragment` table made by an earlier LDS has `version timestamp(3) with time zone`, and PostgreSQL rounds the
+microseconds it is given to milliseconds. In a run on such a table, a document written with
+`timestamp=2020-01-01T00:00:00.000600Z` had the version `2020-01-01T00:00:00.001Z`, and a read at
+`2020-01-01T00:00:00.000600Z` answered `404`. `ALTER TABLE fragment ALTER COLUMN version TYPE timestamp(6) with time
+zone` gives the column its microseconds; the versions already in it keep their milliseconds.
 
 An [as-of read](../glossary.md#as-of-read) gives the version with the greatest valid time that is not after the
 time of the read. So a version is valid until the next one, and a time before the first version gives nothing.
@@ -495,7 +508,7 @@ then leaves out the versions that are not after the bound, so a caller of the br
 | `markDeleted` | Deletes the rows of the document at the given time, then inserts one row at that time: the tombstone, with an empty path, the positions `{}`, the type 1 (`DELETED`) and no value. The tombstone is a version of its own. |
 | `delete` | Deletes the rows of one version. The version before it is then the one that is valid at that time. |
 | `deleteAllVersions` | Deletes every row of one document. |
-| `deleteAllEntities` | Deletes every row of one entity type in one namespace. The argument `paths` is not used. |
+| `deleteAllEntities` | Deletes every row of one entity type in one namespace. |
 
 No delete uses its argument `PersistenceDeletePolicy`. None looks for documents that link to the one that is
 deleted.
@@ -532,14 +545,14 @@ The bridge follows them with the reads above:
   document, then one `read` for each link that is followed. A dangling link, to a document that does not exist,
   gives nothing.
 - From a document to the documents that link to it (`readSourceDocuments`): one `find`, with the path of the link
-  field and the bytes of `/Entity/id` as the value.
+  field and the bytes of `/Entity/id` as the value. The bridge gives it no limit, and leaves out a document that
+  does not hold that text at the path before it applies the range.
 
 `find` takes the path without array positions (`$.friends[]`) and the value as it is stored. It compares the
 path and the bytes, not the column `type`: a text `17` and a number `17` at the same path are the same bytes.
-The value search of the bridge (`findDocument`) takes a text only, and leaves out a document whose value at the
-path is not that text, so such a match does not reach its caller. The documents that link to one
-(`readSourceDocuments`) are given as `find` returns them. The inner query of `find` compares the hash and then the
-value, so the index can be used and a hash that two values share does no harm:
+The bridge (`findDocument` and `readSourceDocuments`) takes a text only, and leaves out a document whose value at
+the path is not that text, so such a match does not reach its caller. The inner query of `find` compares the hash
+and then the value, so the index can be used and a hash that two values share does no harm:
 
 ```
 ... FROM (SELECT DISTINCT m.id, m.version FROM fragment m WHERE m.namespace = $1 AND m.entity = $2 AND
@@ -566,7 +579,7 @@ auto-commit off. Nothing else of the pool is set, so the rest are the defaults o
 LDS, PostgreSQL showed 10 idle connections of the user `lds`.
 
 `PostgresTransactionFactory.createTransaction` takes a connection from the pool, sets auto-commit off and returns
-a `PostgresTransaction`. Its argument `readOnly` is not used.
+a `PostgresTransaction` that knows whether it is a read transaction (`readOnly`).
 
 A `PostgresTransaction` holds its connection until it ends. `commit` and `cancel` both go to `end`: commit or
 roll back, then close the connection, which gives it back to the pool. The first call wins; a later `commit` or
@@ -604,11 +617,14 @@ failed with it. Everything else gives the `SQLException` of the driver as it is:
 delete, and the last batch of a write.
 
 After a statement has failed, PostgreSQL refuses every later statement of that transaction
-(`current transaction is aborted`) and answers its `COMMIT` with a roll back. In a transaction with one write
-that succeeded and one that failed, a read was refused, `commit` then gave a future that completed without an
-error, and the first write was not in the table afterwards. `Transaction.close` in place of `commit` did not
-throw either (see [Not finished](#not-finished)). Core does not commit after a write that failed: it cancels
-(`WriteTransaction`).
+(`current transaction is aborted`) and answers its `COMMIT` with a roll back, which the driver does not report.
+So the commit of a write transaction asks the driver for the state of the transaction (no round trip to the
+server), and when a statement in it failed, it rolls back and fails its future with `PersistenceException` (`The
+transaction is rolled back, not committed: a statement in it failed`); `Transaction.close` then throws. A read
+transaction commits as it is: it wrote nothing, and the failed read has given its own error
+(`PostgresProviderTest.aCommitAfterAStatementFailedFailsAndWritesNothing`,
+`aReadTransactionCommitsAsBeforeAfterAStatementFailed`). Core does not commit after a write that failed: it
+cancels (`WriteTransaction`).
 
 `PostgresPersistence.close` closes the factory, and the factory closes the pool. Core does that when LDS stops:
 the store is the first subsystem the application makes (`Store`), so it is the last one stopped.
@@ -624,7 +640,7 @@ variable.
 | Key | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `postgres.driver.host` | `LDS_POSTGRES_DRIVER_HOST` | `localhost` | The host of PostgreSQL. |
-| `postgres.driver.port` | `LDS_POSTGRES_DRIVER_PORT` | `5432` | The port. With a value that is not a number every attempt to start the provider fails with `NumberFormatException`, and LDS ends when the wait is over. |
+| `postgres.driver.port` | `LDS_POSTGRES_DRIVER_PORT` | `5432` | The port, without the spaces around it. A value that is not a number stops the start at once: `postgres.driver.port is not a number: <value>`. |
 | `postgres.driver.user` | `LDS_POSTGRES_DRIVER_USER` | `lds` | The user LDS connects as. |
 | `postgres.driver.password` | `LDS_POSTGRES_DRIVER_PASSWORD` | empty | The password of the user. |
 | `postgres.driver.database` | `LDS_POSTGRES_DRIVER_DATABASE` | `lds` | The database. It must exist. |
@@ -655,7 +671,7 @@ from the comments of the code.
 - **No spliced identifiers.** Only text that is written in `PostgresPersistence` becomes part of a statement.
   Every value from outside (namespace, entity type, id, path, value, time, limit) is a parameter (`Query.value`). The
   names of the table and its columns are fixed text.
-- **Time.** A version is stored and compared as a UTC instant, cut to milliseconds. Every time that goes into a
+- **Time.** A version is stored and compared as a UTC instant, cut to microseconds. Every time that goes into a
   statement goes through `instantOf`.
 - **Transactions commit only when asked.** The provider never commits a transaction of a caller.
 - **The limit counts documents**, or versions in `readVersions`, never rows. It belongs on the inner query, and a
@@ -697,10 +713,11 @@ module.
 
 | Class | Framework | What it checks |
 |---|---|---|
-| `PostgresIntegrationTest` | TestNG | The [shared suite](../glossary.md#shared-suite): it extends `PersistenceIntegrationTest` and gives it the provider. 38 tests, in the namespace `lds-provider-postgres-integration-test`. See [the shared suite](persistence-tck.md). |
+| `PostgresIntegrationTest` | TestNG | The [shared suite](../glossary.md#shared-suite): it extends `PersistenceIntegrationTest` and gives it the provider. 42 tests, in the namespace `lds-provider-postgres-integration-test`. See [the shared suite](persistence-tck.md). |
 | `ResultSetPublisherIntegrationTest` | TestNG | The Reactive Streams TCK (`PublisherVerification`) for `ResultSetPublisher`, over `SELECT * FROM GENERATE_SERIES(1, n)` with at most 1000 rows. It says that a call of `request` inside `onNext` goes at most one level deep (`boundedDepthOfOnNextAndRequestRecursion`). |
-| `ResultSetPublisherSignalsTest` | JUnit | That nothing follows the error of a request for zero rows. It needs no database: the result set is a proxy. |
-| `PostgresProviderTest` | JUnit | What the provider must do beyond the suite. 20 tests. Each test that writes uses an entity type of its own, but for the two of long texts, which share `Text` with ids of their own. |
+| `ResultSetPublisherSignalsTest` | JUnit | That nothing follows the error of a request for zero rows; that the error of a publisher without a result set is signalled once, also when rows are asked for inside `onSubscribe`; that nothing follows the completion. It needs no database: the result set is a proxy. |
+| `PostgresPortTest` | JUnit | That the port is read with the spaces around it left out, and that a port that is not a number is refused with the key. It needs no database. |
+| `PostgresProviderTest` | JUnit | What the provider must do beyond the suite. 24 tests. Each test that writes uses an entity type of its own, but for the two of long texts, which share `Text` with ids of their own. |
 
 `PostgresProviderTest` covers:
 
@@ -709,7 +726,8 @@ module.
 - Ids: a list holds every id, with ids that have a space, `!`, `~`, `Æ`, `Å` and `日本`, in the order of Java's
   sort, which for these ids is the order of code points. The ids where the two orders differ are in the shared
   suite.
-- Versions: a version is the instant, whatever zone it was written with.
+- Versions: a version is the instant, whatever zone it was written with; versions a few microseconds apart are each
+  kept; a version written twice in one write is the last one.
 - `find`: every match, the range, the version valid at the snapshot, no document marked as deleted, a value in
   an array once.
 - Long values: texts of three-byte characters, and a text of 200 000 characters that is stored and found.
@@ -718,7 +736,8 @@ module.
 - The reads of the provider itself: the limit counts documents and versions, a backward range is read from the
   end.
 - Statements and transactions: no cursor is left open, a cancelled transaction writes nothing, ending a
-  transaction again does nothing, a commit that fails fails its future.
+  transaction again does nothing, a commit that fails fails its future, a write transaction in which a statement
+  failed is rolled back at its commit and fails it, a read transaction commits as before.
 
 The tests are in the package of the provider and reach its parts directly. For them
 `PostgresDbInitializer.getPostgresPersistence`, `PostgresPersistence.transactionFactory`,
@@ -752,21 +771,7 @@ closes its read transactions with try-with-resources, or with `Transaction::clos
 the worker of the index queue, the index rebuild), so a read ends with `COMMIT`. Its writes commit only when
 they completed (`WriteTransaction`).
 
-Not finished: a commit does not tell that PostgreSQL rolled the transaction back. After a statement of the
-transaction has failed, `PostgresTransaction.commit` sends `COMMIT`, PostgreSQL rolls back, and the future
-completes without an error. In core the failure is still seen: a write that fails throws, and `WriteTransaction`
-cancels the transaction instead of committing it.
-
-Not finished: the argument `readOnly` of `createTransaction`, the argument `PersistenceDeletePolicy` of the
-deletes and the argument `paths` of `deleteAllEntities` are not used.
-
-Not finished: one write cannot hold the same document version twice. Two documents of one value each, in one
-stream, with the same id and the same time, with times that are the same instant in two zones, or with times
-less than a millisecond apart, failed with
-`ERROR: duplicate key value violates unique constraint "fragment_pkey"`. `WriteBatch` sends the deletes of a
-batch before its inserts, and adds one delete for each `DocumentKey`. So the rows of the first document are not
-deleted before the second document inserts the same rows. Core writes one document in each transaction, so LDS
-does not do this.
+Not finished: the argument `PersistenceDeletePolicy` of the deletes is not used.
 
 Not finished: no test of the build runs LDS as a whole on this provider. The tests of core use the memory
 provider, and `ServerStackIT` uses Neo4j for the documents. The load test runs LDS on it, but only by hand. What

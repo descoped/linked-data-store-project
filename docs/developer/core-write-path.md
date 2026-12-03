@@ -401,18 +401,21 @@ needs it calls `sec.startThreadpoolWatchdog()`.
 The providers, their storage and the names of the cluster are in [the saga engine](saga.md#the-saga-log). What LDS
 does with them:
 
-- `configureSagaLogProvider` takes the `SagaLogInitializer` whose class name is `sagalog.provider` and calls
-  `initialize` with every key that starts with `sagalog.config.`, without that prefix. The initializer is looked for
-  once. A class name that no initializer has ends LDS at once, with `java.util.NoSuchElementException: No value
-  present` and exit code 1.
+- `configureSagaLogProvider` takes the `SagaLogInitializer` whose class name is `sagalog.provider`
+  (`sagaLogInitializer`) and calls `initialize` with every key that starts with `sagalog.config.`, without that
+  prefix. The initializer is looked for once. A value that is missing, or a class name that no initializer has, ends
+  LDS at once with exit code 1 and a text that names the key and the providers there are: `No saga log provider
+  nosuch (sagalog.provider); there are: [...]`.
 - Before `initialize`, the pool of connections (`sagalog.config.connection-pool.max-size`, or the provider's default
   for `connection-pool.max-size`) is checked to have one for each saga log, one for each of the 10 recovery threads
-  and one for its own queries (`checkSagaLogPool`). Too few end the start. The check does not ask which provider it
-  is: the defaults of the server set the key to `50`, so the saga log in memory, which has no pool, is refused as
-  well with more than 39 saga logs (`Give the pool at least 51 connections, or use fewer saga logs.`).
+  and one for its own queries (`checkSagaLogPool`). Too few end the start. A provider whose options do not name the
+  key, as the saga log in memory, has no pool and is not checked, also when the key is given, as the
+  defaults of the server give it (`50`) for every provider.
 - A failure of `initialize` is tried again, with a wait of `sagalog.provider.initialization.retry-interval-seconds`
-  give or take half, until `sagalog.provider.initialization.max-wait-seconds` have passed, whatever the failure is.
-  With the defaults of the server that is 30 seconds, every 2 seconds.
+  give or take half, until `sagalog.provider.initialization.max-wait-seconds` have passed. With the defaults of the
+  server that is 30 seconds, every 2 seconds. A fault of the configuration, an `IllegalArgumentException` such as a
+  `sagalog.config.cluster.name` the saga log in PostgreSQL refuses, is not tried again and ends the start at once
+  (see [trying again at start](core-application.md#trying-again-at-start)).
 - The `SagaExecutionCoordinator` constructor registers `saga.number-of-logs` logs for this instance, named `00`,
   `01` and so on (`String.format("%02d", i)`), and makes the id of one more, `dead-saga`, which it does not register.
 
@@ -528,25 +531,27 @@ touched.
 `txlog.config.`, without that prefix, and the provider name in `rawdata.client.provider`
 (`RawdataClient.PROVIDER_KEY`), to `RawdataClient.create`. A failure is tried again, with a wait of
 `txlog.rawdata.provider.initialization.retry-interval-seconds` give or take half, until
-`txlog.rawdata.provider.initialization.max-wait-seconds` have passed. The client is the lifecycle
-`Transaction log`, closed when LDS stops.
+`txlog.rawdata.provider.initialization.max-wait-seconds` have passed, unless it is a fault of the configuration (see
+[trying again at start](core-application.md#trying-again-at-start)): a provider that is not there
+(`ProviderException`) and a value the provider refuses, such as no password for the transaction log in PostgreSQL
+(`IllegalArgumentException`), end the start at once. The client is the lifecycle `Transaction log`, closed when LDS
+stops.
 
 | `txlog.rawdata.provider` | What it is |
 |---|---|
 | `discard` | The default. Takes every entry and keeps none. In `rawdata-client-api`. |
 | `memory` | Keeps the topics in memory until the client is closed. In `rawdata-client-api`. Used by `ReplayTxLogTest` and `SourceTest`. |
-| `postgres` | The tables `rawdata_message`, `rawdata_content` and `rawdata_metadata`, created when missing. Needs `txlog.config.postgres.driver.user`, `.password` and `.database`. In `rawdata-client-provider-postgres`. |
+| `postgres` | The tables `rawdata_topic` (the topics) and `rawdata_probe`, created when missing, and three tables for each topic, `rawdata_<n>_message`, `rawdata_<n>_content` and `rawdata_<n>_metadata`, created when the topic is first written. A log of the shared tables of rawdata 3.1 is refused at start until it is moved (`txlog.config.postgres.migrate-3.1`, see [Running LDS](../user/operations.md#a-transaction-log-written-by-an-earlier-lds)). Needs `txlog.config.postgres.driver.user`, `.password` and `.database`. In `rawdata-client-provider-postgres`. |
 
-These three are what the server has. A name it does not have ends LDS with exit code 1, after it has been tried again
-as any other failure, so with the defaults of the server after 30 seconds:
+These three are what the server has. A name it does not have ends LDS at once, with exit code 1:
 
 ```
 Exception in thread "main" io.descoped.service.provider.api.ProviderException: No provider named 'nosuch';
 available: [discard, memory, postgres]
 ```
 
-With search on, the index queue is made before the transaction log, so such a name fails the start at once, with
-`No index queue provider for the transaction log provider ...`, and is not tried again.
+With search on, the index queue is made before the transaction log, so such a name fails the start with
+`No index queue provider for the transaction log provider ...` instead.
 
 A message published again with the same id, position and content is taken as nothing new, and another message
 under an id that is stored is refused with `RawdataDuplicateIdException`, by the `memory` and the `postgres`
@@ -603,9 +608,8 @@ source is all that follows: `GET /source/` is answered `{"lastSourceId":null}`, 
 `Unsupported namespace: "source"`, and `GET /source/a/b` is answered `500` with split sources, because `a/b` is not a
 name of a topic.
 
-Not finished: `SourceHandler` takes the source from the whole path of the request, `http.prefix` included, by cutting
-off as many characters as `/source/` has. With `http.prefix=/lds`, `GET /lds/source/A` reads the source `rce/A`: it
-is answered `{"lastSourceId":null}`, or `500` with split sources (`Invalid topic name ... 'txlog-rce/A'`).
+`SourceHandler` takes the source from the path under `http.prefix`, as `NamespaceController` routes on it: with
+`http.prefix=/lds`, `GET /lds/source/A` reads the source `A`.
 
 The name of a topic is checked by the rawdata library, not by LDS: 1 to 100 characters, letters, digits, `_`, `.` and
 `-`, starting with a letter or a digit. With split sources a `source` that breaks the rule fails in the `txlog` step.
@@ -649,10 +653,12 @@ path it is:
 
 1. The HTTP server: new requests are answered `503`, and the requests being handled are waited for, at most 10
    seconds (`STOP_TIMEOUT`). A write that waits for its saga is such a request. Then the readiness checks stop.
-2. The sagas (`Sagas`): the recovery trigger and the recovery thread pool stop, the running sagas are waited for, at
-   most 10 seconds (`awaitRunningSagas`), and the watchdog stops.
-3. The saga thread pool: a step that still runs is waited for, at most 10 seconds, and then interrupted. A saga that
-   is interrupted fails, and its saga log keeps what it did.
+2. The sagas (`Sagas`): the recovery trigger and the recovery thread pool stop, within 10 seconds together, the
+   running sagas are waited for, at most 10 seconds (`awaitRunningSagas`), and the watchdog stops. Then the
+   recovery thread pool, which the sagas have stopped already (`Saga recovery thread pool`).
+3. The saga thread pool: a step that still runs is waited for, at most 10 seconds, and then interrupted, and its
+   thread gets a second to end. A saga that is interrupted fails, and its saga log keeps what it did. A walk of a
+   saga that still waits in the queue of the pool is cancelled, so that saga fails and gives back its saga log.
 4. The saga observer, the transaction log, and with search the index rebuild, the worker of the index queue, the
    queue and the search index.
 5. The saga log pool is shut down. After that it gives out no log.
@@ -759,19 +765,20 @@ All in `linked-data-store-core/src/test/java/io/descoped/lds/core`.
 | `saga/SagaLogPostgresTest` (TestNG, PostgreSQL 18 in a container) | The write path with the saga log in PostgreSQL, under core's default owner: 200 concurrent writes leave the logs empty; an unfinished saga is recovered by the next write, after a restart, and by another instance of the cluster; a saga whose `txlog` step ended without its End entry is finished by the next write. |
 | `saga/TxLogStepTest` (JUnit) | The `txlog` step run again by recovery stores its entry once. |
 | `saga/SagaInputTest` (JUnit) | The saga input gives back what it is made of, and leaves out what is not given. |
-| `saga/ApplicationStopTest` (JUnit) | The order of the stop: running sagas complete, a saga that outlasts the wait fails and leaves its log for recovery, requests during the stop get `503`, the worker of the index queue and the threads of the store have ended. |
+| `saga/ApplicationStopTest` (JUnit) | The order of the stop: running sagas complete, a saga that outlasts the wait fails and leaves its log for recovery, a step that does not end holds the stop no longer than it is told, a saga that waits in the queue of the thread pool fails and gives back its log, requests during the stop get `503`, the worker of the index queue and the threads of the store have ended. |
 | `saga/SagaRecoveryTriggerTest` (TestNG) | The timer recovers an unfinished saga that is in a saga log. |
 | `saga/SagaExecutionCoordinatorWatchdogTest` (TestNG) | A stuck thread pool is seen and made to grow by the watchdog. |
 | `saga/SagaCommandTest` (TestNG) | The `saga` parameter fails a step only when `saga.commands.enabled` is `true`. |
-| `SagaLogPoolAtStartTest` (JUnit) | A saga log whose pool is too small for its logs, the recovery and its own queries is refused at start. |
+| `SagaLogPoolAtStartTest` (JUnit) | A saga log whose pool is too small for its logs, the recovery and its own queries is refused at start; one without a pool is not checked. |
+| `SagaLogProviderAtStartTest`, `ConfigurationFaultsAtStartTest` (JUnit) | A saga log provider that is missing or not there stops the start with the key; a fault of the configuration of the saga log or the transaction log ends the start at once, and an engine that is not up is waited for. |
 | `domain/DocumentLocksTest` (JUnit) | The lock of a document is waited for as a future, in the order asked, until the saga has completed, and not after the longest wait. |
 | `domain/AsyncAnswerTest` (JUnit) | A write whose saga fails, or whose answer cannot be sent, is answered `500` and lets the lock go. |
 | `domain/SearchWaitTest` (JUnit) | A searchable write waits for the index queue and the index, at most the longest wait, not past the most that may wait, and says in its answer whether it is found. |
 | `persistence/WriteTransactionTest` (JUnit) | A write of the `persistence` step is committed when it completes, and cancelled, not committed, when it fails or throws before it starts. |
-| `search/IndexQueueWorkerTest`, `search/MemoryIndexQueueTest` (JUnit) | The worker of the index queue, and the queue in memory. |
+| `search/IndexQueueWorkerTest`, `search/IndexQueueWorkerLifecycleTest`, `search/MemoryIndexQueueTest` (JUnit) | The worker of the index queue (also a version storage no longer has, which is not sent), its start and stop, and the queue in memory. |
 | `txlog/TxLogToolsTest` (JUnit) | The bytes of an entry. |
 | `txlog/ReplayTxLogTest` (TestNG) | Seven writes give seven entries in order, each with the right entity type, id and method; the version of an entry is in UTC. |
-| `controller/SourceTest` (TestNG) | `GET /source/{source}` with and without split sources, and 409 with the provider `discard`. |
+| `controller/SourceTest` (TestNG) | `GET /source/{source}` with and without split sources, also under a prefix, and 409 with the provider `discard`. |
 
 Helpers: `saga/SlowTruncateSagaLogInitializer` is the memory saga log with a `write` and a `truncate` that take time,
 as in a database, and switches that make a truncate fail or do nothing. `saga/LostEntrySagaLogInitializer` is the
@@ -818,10 +825,6 @@ saga input; the `DELETE` of a link, which has no body, as soon as it has the loc
 
 Not finished: a `source` is not checked before the saga starts. With split sources a source that is not a valid
 topic name becomes a saga that cannot complete and ends in the `dead-saga` log.
-
-Not finished: a failure of the saga log pool or of the transaction log at start is tried again for the whole of its
-`max-wait-seconds`, also one that cannot go away: a name of a transaction log provider that is not there, a missing
-password. With the defaults of the server that is 30 seconds before LDS ends.
 
 Not finished: recovery at start and by the timer does not move a saga that cannot complete to the `dead-saga` log. It
 is tried again on every pass until a write is handed its log.
