@@ -4,7 +4,7 @@ Contents: [The rules for every source](#the-rules-for-every-source) · [Types](#
 [Sample JSON](#sample-json) · [CSV](#csv) · [SQL DDL](#sql-ddl) · [OpenAPI](#openapi) ·
 [After converting](#after-converting)
 
-Each example below was converted as shown, read by `descoped/lds:3.0.1`, and its documents written and queried.
+Each example below was converted as shown, read by `descoped/lds:3.0.2`, and its documents written and queried.
 The examples are small and come from different domains; the user's own domain is the normal case.
 
 ## The rules for every source
@@ -217,9 +217,9 @@ curl -X PUT 'http://localhost:9090/ns/Member/M-17?sync=true' -H 'Content-Type: a
      }'
 ```
 
-Answered `201`; `"joined": "2024-03-01T00:00:00Z"` was refused, as not a date. Here `address` (a single embedded
-object) is not checked; say so, and offer `addresses: [Address]` or JSON Schema files if that matters. Turning every
-row into a request is `lds:data`.
+Answered `201`; `"joined": "2024-03-01T00:00:00Z"` was refused, as not a date, and an address with
+`"postcode": 150` with `$.address.postcode: integer found, string expected`. Turning every row into a request is
+`lds:data`.
 
 ## SQL DDL
 
@@ -419,8 +419,8 @@ scalar DateTime
 ```
 
 A pet written with `"owner": "/Owner/o-1"` was answered `201`, and `OwnerById(id: "o-1") { pets { ... } }` gave it.
-The same as JSON Schema files, which also check the single embedded objects a model may have, is the example in
-[json-schema.md](json-schema.md#a-whole-example).
+The same as JSON Schema files, which can also say limits such as a shortest text or a smallest number, is the
+example in [json-schema.md](json-schema.md#a-whole-example).
 
 ## After converting
 

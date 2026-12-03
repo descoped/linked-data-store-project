@@ -250,7 +250,7 @@ gantt
     2031-06 gives Fjord Group     : milestone, 2031-06-01, 0d
 ```
 
-In the timeline the tombstone is a version with an empty document:
+In the timeline the tombstone is a version with `"deleted": true` and no document:
 
 ```json
 [
@@ -262,10 +262,7 @@ In the timeline the tombstone is a version with an empty document:
     "version": "2023-01-01T00:00Z[Etc/UTC]",
     "document": {"name": "Fjord Seafood"}
   },
-  {
-    "version": "2025-01-01T00:00Z[Etc/UTC]",
-    "document": {}
-  },
+  {"version": "2025-01-01T00:00Z[Etc/UTC]", "deleted": true},
   {
     "version": "2030-01-01T00:00Z[Etc/UTC]",
     "document": {"name": "Fjord Group"}
@@ -532,8 +529,8 @@ LDS writes one document at a time, so two writes to parts or links of one docume
 keep the change of the other; [the REST API](rest-api.md#one-write-at-a-time-to-a-document) tells how a write waits
 for its turn.
 
-Not finished: a path does not reach every field of a document. With the example model,
-`/ns/Person/kari/address/city` is answered `400` with `Not a valid path element: "city"`.
+Not finished: a path does not go into the elements of a list. With the example model,
+`/ns/Company/acme/about/languageText` is answered `400` with `Not a valid path element: "languageText"`.
 
 Which paths a model gives, and every method and answer, is in [the REST API](rest-api.md).
 
@@ -633,8 +630,9 @@ Schema validation error: [$.name: integer found, string expected]
 Schema validation error: Illegal linked-domain: "Person". Navigation: employer: "/Person/ola"
 ```
 
-Not finished: the check does not cover everything a model says; with the example model the value of `address` is not
-checked ([the model](model.md#shapes-that-do-not-work-as-written)).
+Not finished: the check does not cover everything a model says; an `ID` field and the links inside the items of a
+list of embedded objects are not checked, and some shapes of a GraphQL schema are not read as they are written
+([the model](model.md#shapes-that-do-not-work-as-written)).
 
 The addresses follow the model as well. A request for an entity type the model does not have, such as `/ns/Robot/r2`, is
 answered `400` with `Not a managed resource name: "Robot"`.
@@ -1017,17 +1015,17 @@ curl "$LDS/ns/Company/vind?timeline"
 ```
 
 ```json
-{"saga-execution-id": "01a20fe7-9aac-7a0a-8d71-e50b62ae4e78"}
+{"saga-execution-id": "01a23d52-415c-7245-9c9a-e670371093d0"}
 
-{"saga-execution-id": "01a20fe7-9ab9-7bcf-9526-55d2159ad145"}
+{"saga-execution-id": "01a23d52-4166-73c6-9e3a-5d7f331d50ca"}
 
 [
   {
-    "version": "2026-11-24T23:32:46.380Z[Etc/UTC]",
+    "version": "2026-12-03T19:12:10.587739Z[Etc/UTC]",
     "document": {"name": "Vind"}
   },
   {
-    "version": "2026-11-24T23:32:46.393Z[Etc/UTC]",
+    "version": "2026-12-03T19:12:10.597901Z[Etc/UTC]",
     "document": {"name": "Vind"}
   }
 ]

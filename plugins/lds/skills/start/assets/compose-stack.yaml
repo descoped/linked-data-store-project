@@ -1,4 +1,4 @@
-# Linked Data Store (LDS) 3.0.1 with an engine for each thing it keeps: Neo4j for the documents, PostgreSQL for
+# Linked Data Store (LDS) 3.0.2 with an engine for each thing it keeps: Neo4j for the documents, PostgreSQL for
 # the saga log and the transaction log, Solr for search. For development only: the passwords are written here.
 # Every port is published on localhost (127.0.0.1), because LDS asks no caller who it is.
 #
@@ -14,7 +14,7 @@ name: lds
 services:
 
   lds:
-    image: descoped/lds:3.0.1
+    image: descoped/lds:3.0.2
     # LDS can need 30 seconds or more to stop in order while a write is held up; Docker's 10 would cut it short.
     stop_grace_period: 60s
     ports:

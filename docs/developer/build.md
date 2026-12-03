@@ -82,13 +82,13 @@ a scope, so a provider gets them for its tests through the TCK. The TCK POM tell
 | JPMS module | Requires | Exports | Services |
 |---|---|---|---|
 | `io.descoped.lds.persistence.api` | `transitive io.reactivex.rxjava3`, `transitive tools.jackson.databind`, `tools.jackson.core` | `io.descoped.lds.api.persistence` and its packages `flattened`, `streaming`, `json`, `reactivex`; `io.descoped.lds.api.specification`; `io.descoped.lds.api.json` | none |
-| `io.descoped.lds.search.api` | `transitive io.descoped.lds.persistence.api`, `transitive io.reactivex.rxjava3`, Jackson | `io.descoped.lds.api.search` | none |
+| `io.descoped.lds.search.api` | `transitive io.descoped.lds.persistence.api`, `transitive io.reactivex.rxjava3` | `io.descoped.lds.api.search` | none |
 | `io.descoped.lds.persistence.memory` | persistence API, `io.descoped.tuple`, RxJava | nothing | provides `PersistenceInitializer` with `MemoryInitializer` |
 | `io.descoped.lds.persistence.neo4j` | persistence API, Jackson, `org.neo4j.driver`, `java.logging`, `jul.to.slf4j`, `org.slf4j`, RxJava | nothing | provides `PersistenceInitializer` with `Neo4jInitializer` |
 | `io.descoped.lds.persistence.postgres` | persistence API, `java.sql`, `com.zaxxer.hikari`, `org.postgresql.jdbc`, `java.logging`, `jul.to.slf4j`, RxJava | nothing | provides `PersistenceInitializer` with `PostgresDbInitializer` |
 | `io.descoped.lds.search.provider.solr` | search API, persistence API, `solr.solrj`, `tools.jackson.databind`, `org.slf4j`, RxJava | nothing | provides `SearchIndexProvider` with `SolrProvider` |
-| `io.descoped.lds.index.queue.postgres` | search API, `java.sql`, `com.zaxxer.hikari`, `org.postgresql.jdbc`, `org.slf4j` | nothing | provides `IndexQueueProvider` with `PostgresIndexQueueProvider` |
-| `io.descoped.lds.core` | the two interfaces, dynamic-configuration, the saga libraries, `io.descoped.rawdata.api`, Undertow and XNIO, graphql-java and its extended scalars, Jackson and its MessagePack format, `com.networknt.schema`, Tika, RxJava, `org.slf4j`, `java.net.http`, `java.xml`, `jdk.unsupported` | `io.descoped.lds.core`, `io.descoped.lds.core.lifecycle`, `io.descoped.lds.test.server` | uses `PersistenceInitializer`, `SearchIndexProvider`, `IndexQueueProvider` and `SagaLogInitializer`; provides `SearchIndexProvider` with `TestSearchIndex`; opens `io.descoped.lds.graphql.graphiql` |
+| `io.descoped.lds.index.queue.postgres` | search API, `java.sql`, `com.zaxxer.hikari`, `org.postgresql.jdbc` | nothing | provides `IndexQueueProvider` with `PostgresIndexQueueProvider` |
+| `io.descoped.lds.core` | the two interfaces, dynamic-configuration, the saga libraries, `io.descoped.rawdata.api`, Undertow and XNIO, graphql-java and its extended scalars, Jackson and its MessagePack format, `com.networknt.schema`, Tika, RxJava, `org.slf4j`, `java.net.http`, `jdk.unsupported` | `io.descoped.lds.core`, `io.descoped.lds.core.lifecycle` | uses `PersistenceInitializer`, `SearchIndexProvider`, `IndexQueueProvider` and `SagaLogInitializer`; opens `io.descoped.lds.graphql.graphiql` |
 | `io.descoped.lds.server` | `io.descoped.lds.core`, `io.descoped.dynamic.config`, RxJava, `org.slf4j`, `org.apache.commons.logging` | nothing | none |
 | `io.descoped.lds.loadtest` | Jackson, `commons.math3` | nothing | none |
 
@@ -135,8 +135,9 @@ For each module, in reactor order:
    sources give the same bytes.
 6. In the server module and the load test: before the jar is made, the jars of an earlier build are removed
    (`target/*.jar` and `target/lib`); after it, every library the module runs with is copied to `target/lib`
-   (`copy-dependencies`, scope `runtime`), also when the build cache gives the module. In the server module,
-   Failsafe then runs the tests of the image (`*IT`).
+   (`copy-dependencies`, scope `runtime`), also when the build cache gives the module. The server module also copies
+   JSpecify, which the module of `rawdata-client-api` requires and LDS does not run with, to `target/build-lib`, for
+   `jdeps` when the image is built. In the server module, Failsafe then runs the tests of the image (`*IT`).
 7. In the phase `verify`, the Javadoc of the module is checked (`javadoc-no-fork`, see [Javadoc](#javadoc)).
 
 Before these steps, the build cache looks the module up (see [The build cache](#the-build-cache)). When an earlier
@@ -149,7 +150,7 @@ thread for each core: the Neo4j and PostgreSQL providers, the Solr provider and 
 side by side with core. The memory provider, which the tests of core use, is built and tested before core.
 
 What goes out is one jar for each module in its `target` folder, and in `linked-data-store-server/target` the jar
-of the server and the folder `lib`. Those two are what the image is made of; see
+of the server and the folders `lib` and `build-lib`. The jar and `lib` are what the image is made of; see
 [the server and its image](server.md). The jar of the server has no `Main-Class`, so LDS is started with the
 class path and the name of the main class (see
 [Running LDS from the module directory](server.md#running-lds-from-the-module-directory)).
@@ -299,16 +300,6 @@ anywhere, and `javadoc` warns when a module on the class path (the TCK) links to
 - The module descriptors are checked when the modules are compiled, and nowhere else: nothing in the build runs
   LDS on the module path.
 
-Not finished: the descriptor of core has three things that are there for tests.
-
-- It provides `SearchIndexProvider` with `TestSearchIndex`, a class in `src/main/java`. The file in
-  `META-INF/services` that names it is in the test resources of core, so the jar of core does not have it.
-- It exports `io.descoped.lds.test.server`. In `src/main/java` that package holds the empty interface `Dummy`; the
-  classes that matter (`TestServer`, `TestServerListener`) are in `src/test/java`. The comment says the export is
-  needed to run tests in IntelliJ.
-- It has `requires java.xml` with the comment that it belongs in test scope only. No class of core, in the main
-  code or in the tests, names a type of `java.xml`.
-
 ### Libraries that are left out or pinned in core
 
 The POM of core leaves these out of what its libraries bring: `reactive-streams` from dynamic-configuration,
@@ -411,9 +402,9 @@ of core, the Solr provider, the index queue and the server): it asks again at an
 for at most a given time, or it checks that a condition holds for a given time.
 
 Not finished: some tests wait a fixed time with `Thread.sleep` to see that something does not happen in it:
-`IndexQueueWorkerTest` (100 ms), `IndexQueueWorkerLifecycleTest` (ten polls of the worker, and 300 ms),
-`PostgresIndexQueueTest` (700 ms, twice) and `SolrSearchIndexTest` (twice the idle timeout of the connections to
-Solr). The sleep of five minutes in `ReadinessTest` is the check that does not answer, which the test interrupts.
+`IndexQueueWorkerLifecycleTest` (ten polls of the worker, twice, and 300 ms) and `SolrSearchIndexTest` (twice the
+idle timeout of the connections to Solr). The sleep of five minutes in `ReadinessTest` is the check that does not
+answer, which the test interrupts.
 
 ### On the class path
 
@@ -427,9 +418,9 @@ Surefire runs the classes it finds by its default name patterns (`Test*`, `*Test
 `*IntegrationTest` matches `*Test`) in the phase `test`. Failsafe is set up in the server module only. It runs
 `ServerImageIT` and `ServerStackIT` after the jars are made, so `verify` runs them and `test` and `package` do not.
 
-Surefire finds no test to run in three modules: the TCK (its suite is an abstract class in `src/main/java`, and
-it runs in the providers), the search API (it has no tests) and the server (its tests are the `*IT` classes). The load
-test has one test class, of the program that reads its results.
+Surefire finds no test to run in two modules: the TCK (its suite is an abstract class in `src/main/java`, and it
+runs in the providers) and the search API (it has no tests). The server has three unit tests of `Server`, which
+Surefire runs, besides the `*IT` classes. The load test has one test class, of the program that reads its results.
 
 ### Containers
 
@@ -487,7 +478,7 @@ and not as skipped.
 | `PersistenceRootConnectionFetcherTest` | the whole class, four tests (`@Ignore`; the comment says the tests hang) |
 
 The two test classes of the Reactive Streams TCK (`AsyncIterablePublisherTest` in the memory provider,
-`ResultSetPublisherIntegrationTest` in the PostgreSQL provider) each report 11 of their 38 tests as skipped. Those
+`ResultSetPublisherIntegrationTest` in the PostgreSQL provider) report 8 and 11 of their 38 tests as skipped. Those
 are not disabled in the source of LDS.
 
 A change that switches tests on is run about ten times before it is pushed:
@@ -597,10 +588,10 @@ rule is that the compose files use the images the tests of the providers use: th
 test's `compose.yaml` and the plugin's `plugins/lds/skills/start/assets/compose-stack.yaml` (and
 `compose-postgres.yaml`). Compare them by hand when one of them moves.
 
-The JDBC driver in `target/lib`, and so in the image, need not be the one of `postgresql.version`: the saga log in
-PostgreSQL (`sagalog-postgres`), which the POM of the server names before the providers, brings a version of its
-own, and Maven takes the one named first. The providers and the index queue are built and tested with
-`postgresql.version`.
+The saga log in PostgreSQL (`sagalog-postgres`) and the transaction log in PostgreSQL bring a JDBC driver of their
+own. The POM of the server names the driver at `postgresql.version` itself, with scope `runtime`, so that it is the
+one in `target/lib`, and so in the image (a dependency the POM names wins over one a library brings). The providers
+and the index queue are built and tested with `postgresql.version`.
 
 ## The documentation site
 
@@ -704,8 +695,6 @@ does the mark of the latest release on GitHub.
 - Four modules have an exception from the Javadoc rule and four from the lint rule; some of the lint categories that
   are switched off give no warning in the main code (see
   [Every compiler warning is an error](#every-compiler-warning-is-an-error)).
-- The descriptor of core provides a class that is for tests, exports a package that is for tests, and requires
-  `java.xml`, which no class of core uses (see JPMS above).
 - The JPMS rule of the project says that the module that defines a service interface declares `uses` for it. In
   the code core declares `uses`, and the two modules that define the interfaces do not.
 - Core, the Solr provider and the load test require automatic modules whose names are made from the names of jar

@@ -1,6 +1,6 @@
 # Configuring LDS in a container
 
-How the image `descoped/lds:3.0.1` is given its configuration, the rules that make a setting work or stop the
+How the image `descoped/lds:3.0.2` is given its configuration, the rules that make a setting work or stop the
 start, and the keys to leave alone in the image. Every key, its default and its meaning:
 https://lds.descoped.io/docs/user/configuration/#the-keys.
 
@@ -27,7 +27,7 @@ The sources, a later one winning over an earlier one:
 | `sagalog.config.connection-pool.max-size` | `LDS_SAGALOG_CONFIG_CONNECTION_POOL_MAX_SIZE` |
 
 ```sh
-docker run -d --name lds -p 127.0.0.1:9090:9090 -e LDS_NAMESPACE_DEFAULT=data descoped/lds:3.0.1
+docker run -d --name lds -p 127.0.0.1:9090:9090 -e LDS_NAMESPACE_DEFAULT=data descoped/lds:3.0.2
 curl -s 'http://localhost:9090/data?schema'
 ```
 
@@ -39,7 +39,7 @@ curl -s 'http://localhost:9090/data?schema'
 
 ```sh
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.1
+  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.2
 ```
 
 With `namespace.default=data` in the file, `/data?schema` answered as above and `/ns?schema` answered
@@ -51,19 +51,20 @@ starts with `Picked up JAVA_TOOL_OPTIONS: ...`.
 
 ## The rules that bite
 
-- **A variable sets only a key that a file has.** The built-in defaults hold the keys of the documentation, so
+- **A variable sets only a key that a file has.** The built-in defaults hold the 66 keys of the documentation, so
   each of those can be set by a variable. A few keys of the saga log and the transaction log in PostgreSQL are in no
-  file (https://lds.descoped.io/docs/user/configuration/#keys-that-no-file-has): write such a key in a mounted
+  file (https://lds.descoped.io/docs/user/configuration/#keys-that-no-file-has), and as a variable alone such a key
+  stops the start, as `LDS_TXLOG_CONFIG_POSTGRES_SCHEMA=public` did. Write such a key in a mounted
   `application.properties` first; after that a variable can set it too.
 - **A variable `LDS_...` that sets no key stops the start.** `-e LDS_NAMESPACE_DEFALT=x` ended LDS at once with
   `environment variable(s) LDS_NAMESPACE_DEFALT match no configuration key: ...`. So no variable of one's own may
   start with `LDS_` in the environment of LDS. A system property for no key is passed over without a message
   (`-Dnamespace.defalt=z` in `JAVA_TOOL_OPTIONS` changed nothing). After setting a key, check its effect: the
   `Using ...` lines of the log name the stores, `/ns?schema` shows the namespace and the model.
-- **Values**: a truth value is `true` or `false`; a number is a whole number; a list is separated by commas with no
-  space after a comma; spaces at the end of a line in the file belong to the value (`persistence.provider=mem ` with
-  a space does not start). A wrong truth value or number stops the start; see
-  [start-failures.md](start-failures.md).
+- **Values**: a truth value is `true` or `false`; a number is a whole number; a list is separated by commas, and
+  the spaces around an entry are taken away (`schemas/Author.json, schemas/Book.json` names both files); spaces at
+  the end of a line in the file belong to the value (`persistence.provider=mem ` with a space does not start). A
+  wrong truth value or number stops the start at once; see [start-failures.md](start-failures.md).
 - **`${key}`** in a value stands for another key, which can be one of your own in the file: name a host or a password
   once and use it for several keys. A reference to a key that no source has stops the start.
 
@@ -83,15 +84,15 @@ Inside the container `localhost` is the container itself. LDS with `LDS_POSTGRES
 - **In the same compose file**: the service name is the host (`postgres`, `neo4j`, `solr`), as in the files of this
   skill.
 - **On the user's machine**: with Docker Desktop (macOS, Windows) the machine is `host.docker.internal`. This
-  reached a PostgreSQL published on the machine's port 19415:
+  reached a PostgreSQL published on the machine's port 19115:
 
   ```sh
   docker run -d --name lds -p 127.0.0.1:9090:9090 \
     -e LDS_PERSISTENCE_PROVIDER=postgres \
     -e LDS_POSTGRES_DRIVER_HOST=host.docker.internal \
-    -e LDS_POSTGRES_DRIVER_PORT=19415 \
+    -e LDS_POSTGRES_DRIVER_PORT=19115 \
     -e LDS_POSTGRES_DRIVER_PASSWORD=lds \
-    descoped/lds:3.0.1
+    descoped/lds:3.0.2
   ```
 
   On Linux with Docker Engine the name exists only when the container is started with

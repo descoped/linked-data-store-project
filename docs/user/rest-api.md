@@ -38,7 +38,8 @@ J='Content-Type: application/json'
 An answer is shown as LDS sent it: the status line, the headers, an empty line and the body. The headers
 `Connection`, `Content-Length` and `Date` are left out. LDS sends a JSON answer as one line; here it is
 shown formatted, with the fields in the order LDS sent them. The ids of sagas and the times of versions differ
-from run to run. The requests were sent on 2026-11-24 (UTC), which matters where a request names no time.
+from run to run. The requests were sent on 2026-11-24 and 2026-12-03 (UTC), which matters where a request names no
+time.
 
 LDS has no authentication. It answers every caller that reaches it, over plain HTTP.
 
@@ -200,11 +201,12 @@ $ curl -i "$LDS/api/ping"
 HTTP/1.1 200 OK
 ```
 
-Not finished: two addresses do not follow the prefix. The addresses in the answer to `?schema` are written
-without it (`GET /api/data?schema` answers `["/data/Company?schema","/data/Person?schema"]`). And
-`/source/{source}` does not find the last write: in the same LDS, with the
+`/source/{source}` is under the prefix too: in the same LDS, with the
 [transaction log](../glossary.md#transaction-log) kept in memory, `GET /api/source/default` answered
-`{"lastSourceId":null}` after the write above.
+`{"lastSourceId":"d1"}` after the write above.
+
+Not finished: the addresses in the answer to `?schema` are written without the prefix (`GET /api/data?schema`
+answers `["/data/Company?schema","/data/Person?schema"]`).
 
 ## Whole documents
 
@@ -236,16 +238,18 @@ the links point at: a document may link to a document that does not exist.
 
 LDS also checks two limits, the same with every persistence provider, after the `null` fields are taken out. The
 [path](../glossary.md#path) of a value, written as `$`, then `.` and the name of each field, and `[]` for each array
-(`$.address.street`, `$.friends[]`), is at most 1024 bytes in UTF-8. And a value is inside at most 32 arrays. A
-document that goes past one of them is refused with 400, `text/plain`, and a text that names the path, cut after 80
-characters:
+(`$.address.street`, `$.friends[]`), is at most 1024 bytes in UTF-8. A `.`, `[`, `]` or `\` in the name of a field
+is written with a `\` before it, which counts as a byte: the path of the field `a.b` is `$.a\.b`, four bytes. And a
+value is inside at most 32 arrays. A document that goes past one of them is refused with 400, `text/plain`, and a
+text that names the path, cut after 80 characters:
 
 | Document sent as `Person` | Answer |
 |---|---|
 | `{"name": "L"}` with a field whose name is 1030 times `f` | `The path of a value is at most 1024 bytes in UTF-8: $.ffff...` |
 | `{"name": "L", "deep": [[[...[1]...]]]}` with 33 arrays | `A value is in at most 32 arrays: $.deep[][]...[]` |
 
-The same document with a name of 1020 times `f`, or with 32 arrays, was answered 201.
+The same document with a name of 1020 times `f`, or with 32 arrays, was answered 201. A name of 1022 times `f` was
+answered 201, and one of 1021 times `f` and a `.` was refused: with its `\` the path is 1025 bytes.
 
 The answer is `201 Created` with `Content-Type: application/json` and the body `{"saga-execution-id":"<id>"}`.
 The status is 201 also when the document existed before, and also with `sync=false`. `saga-execution-id` is the
@@ -359,10 +363,8 @@ With the example model a field that the model does not have is accepted, stored 
 `Person` with a field `nickname`). Such a field cannot be addressed as a part of the document. Whether a model
 accepts such fields is in [the model](model.md).
 
-Not finished: a field whose name has a dot in it, or ends in a number in `[` and `]`, does not come back as it
-was written. LDS takes the dot for a step into an object, and the brackets for a place in an array. Ran with the
-memory provider: a `Person` written as `{"name":"Dot","a.b":1,"x[3]":2}` came back as
-`{"name":"Dot","a":{"b":1},"x":[2]}`. Do not use such names for fields.
+A field whose name has a dot or brackets in it comes back as it was written: a `Person` written as
+`{"name":"Dot","a.b":1,"x[3]":2}` came back as `{"name":"Dot","a.b":1,"x[3]":2}`.
 
 ### Read all documents of an entity
 
@@ -504,8 +506,9 @@ The example in that text has a `+`, which must be sent as `%2B` too.
 When `timestamp` is given more than once, the last one is used. The name is in lower case: `TIMESTAMP` is a
 parameter LDS does not know, and is ignored.
 
-With the memory provider the valid time of a version is kept to the millisecond: a version written at
-`2020-01-01T00:00:00.123456789Z` is the version `2020-01-01T00:00:00.123Z`.
+With the memory and the PostgreSQL provider the valid time of a version is kept to the microsecond: a version
+written at `2020-01-01T00:00:00.123456789Z` is the version `2020-01-01T00:00:00.123456Z` (ran with the memory
+provider).
 
 ### Write a version at a time
 
@@ -593,7 +596,8 @@ Content-Type: application/json; charset=utf-8
 `GET` of `/{namespace}/{Entity}/{id}?timeline` gives the [timeline](../glossary.md#timeline) of the document: every
 version, the oldest first.
 
-- 200, an array. Each element is `{"version":"<time>","document":<the document>}`.
+- 200, an array. Each element is `{"version":"<time>","document":<the document>}`, or
+  `{"version":"<time>","deleted":true}` for a [tombstone](../glossary.md#tombstone), the version a delete writes.
 - 404 with no body, when the document has no version.
 
 `timeline` is switched on by being there. Its value is not read: `?timeline=false` gives the timeline too.
@@ -621,7 +625,7 @@ Content-Type: application/json; charset=utf-8
 ```
 
 `version` is the valid time in UTC, ending in `[Etc/UTC]`. The seconds are left out when they are zero
-(`2020-01-01T00:00Z[Etc/UTC]`, `2026-11-24T23:24:23.681Z[Etc/UTC]`). The text can be given back as `timestamp`
+(`2020-01-01T00:00Z[Etc/UTC]`, `2026-12-03T19:04:46.081251Z[Etc/UTC]`). The text can be given back as `timestamp`
 when `[` and `]` are written `%5B` and `%5D`: `?timestamp=2020-01-01T00:00Z%5BEtc/UTC%5D`.
 
 Not finished: the answer is always the whole list. There are no parameters for a range of time or for pages.
@@ -676,7 +680,7 @@ Content-Type: application/json; charset=utf-8
 
 A delete writes a tombstone: from its time until the next version the document is not there, and the versions
 before and after it are read as before ([Concepts](concepts.md#a-delete-in-time)). In a timeline a tombstone is a
-version with an empty document, as below (seen with the memory provider).
+version with `"deleted": true` and no document, as below.
 
 A delete of a document that was never written, here with `sync=false`:
 
@@ -685,17 +689,14 @@ $ curl -i -X DELETE "$LDS/ns/Company/initech?sync=false"
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 
-{"saga-execution-id": "01a20fdf-ef01-7992-bc1b-befa76662ec2"}
+{"saga-execution-id": "01a23d4b-7901-7b22-a1f8-7be9c4311a31"}
 
 $ curl -i "$LDS/ns/Company/initech?timeline"
 HTTP/1.1 200 OK
 Content-Type: application/json; charset=utf-8
 
 [
-  {
-    "version": "2026-11-24T23:24:23.681Z[Etc/UTC]",
-    "document": {}
-  }
+  {"version": "2026-12-03T19:04:46.081251Z[Etc/UTC]", "deleted": true}
 ]
 ```
 
@@ -852,10 +853,9 @@ Content-Type: application/json; charset=utf-8
 Not finished: the document is not checked against the model after a part is removed, so a field that the model
 requires can be removed. Ran: after `DELETE /ns/Person/req/name` the document was `{}`, and the next
 `PUT` of a part of it was refused with `Schema validation error: [$: required property 'name' not found]`. A new
-version is written also when the document did not have the field, and the objects on the path to the field that
-the document does not have are made, empty: with a model of JSON Schema files (see
-[How deep a path can go](#how-deep-a-path-can-go)), a `DELETE` of `/ns/Company/acme/support/contacts` on a
-document without `support` writes a version with `"support": {}`.
+version is written also when the document did not have the field. It is the document as it was: the objects on
+the path to the field are not made. Ran: after `DELETE /ns/Person/noaddr/address/city` on `{"name":"N"}` the
+timeline had a second version, `{"name":"N"}`.
 
 ### How deep a path can go
 
@@ -863,19 +863,31 @@ Not finished: a path cannot go into the elements of a list. `about` of a `Compan
 `GET /ns/Company/big/about/languageText` is answered 400 `Not a valid path element: "languageText"`. The list is
 read and written as a whole (`/ns/Company/big/about`).
 
-A path goes below a field only when the model describes the fields below it. With a model that is a GraphQL
-schema, a path cannot go below a field such as `address: Address` in the example model, whose type is an
-embedded type (see [the model](model.md)):
+A path goes below a field when the model describes the fields below it. With the example model a path goes into
+`address`, an embedded object (`city` is required in it):
 
 ```console
 $ curl -i "$LDS/ns/Person/ola/address/city"
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+
+["Oslo"]
+
+$ curl -i -X PUT "$LDS/ns/Person/ola/address/city" -H "$J" -d '"Bergen"'
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"saga-execution-id": "01a23d4b-9027-7170-8a50-3f48c3a4652c"}
+
+$ curl -i -X PUT "$LDS/ns/Person/ola/address/city" -H "$J" -d 7
 HTTP/1.1 400 Bad Request
 Content-Type: text/plain
 
-Not a valid path element: "city"
+Schema validation error: [$.address.city: integer found, string expected]
 ```
 
-With a model of JSON Schema files, deeper paths work. The requests below ran on an LDS with such a model: a
+With a model of JSON Schema files, paths go as deep as the model describes. The requests below ran on an LDS
+with such a model: a
 `Company` has an object `address` with `street` and `city` (`city` is required), and an object `support` with
 `contacts`, a list of links to `Person`.
 
@@ -1431,9 +1443,12 @@ two checks and how to read the text. These are answers with the example model:
 A field whose value is `null` is taken out before the check: `{"name":"V","employer":null}` is written as
 `{"name":"V"}`.
 
-Not finished: with a model that is a GraphQL schema, a single field of an embedded type is not checked. With the
-example model `{"name":"V","address":{"city":7}}` and `{"name":"V","address":"just text"}` are both written, 201.
-See [the model](model.md#fields).
+An embedded object is checked against its type, as the document is:
+
+| Document sent as `Person` | Text after `Schema validation error:` |
+|---|---|
+| `{"name":"V","address":{"city":7}}` | `[$.address.city: integer found, string expected]` |
+| `{"name":"V","address":"just text"}` | `[$.address: string found, object expected]` |
 
 What a model can say, and what LDS does not check, is in [the model](model.md).
 
@@ -1660,7 +1675,8 @@ A request with an `Origin` that is allowed gets these headers on its answer, wha
 - `Access-Control-Allow-Credentials: true`, when `http.cors.allow.credentials` is `true` (default `false`).
 
 An origin is allowed when the whole of it matches one of the regular expressions in `http.cors.allow.origin`
-(a list with commas between; default `.*`, every origin).
+(a list with commas between; default `.*`, every origin). In this list and in the lists of methods and headers
+the spaces around an entry are not read: `https://a\.example, https://b\.example` is two origins.
 
 A preflight request is an `OPTIONS` request with an `Origin` that is allowed, one
 `Access-Control-Request-Method` that is in `http.cors.allow.methods` (default `POST,GET,PUT,DELETE,HEAD`), and

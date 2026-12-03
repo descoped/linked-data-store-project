@@ -11,7 +11,7 @@ description: >
   GraphQL queries lds:query, to run LDS lds:start, to keep it running lds:operate.
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.1
+  lds-version: 3.0.2
 ---
 
 # Reading and writing data in LDS
@@ -53,7 +53,8 @@ The answer of `?schema` is JSON Schema 2020-12: `{"$ref": "#/$defs/Person", "$de
 - A field with a sibling `_link_property_<field>` is a **link**: its value is the text `/<Entity>/<id>` (a list
   of them when the field is an array), and the properties of the sibling name the entity types it may point at.
 - A `$ref` to another definition (such as `Address`) is an **embedded object**: part of the document, with no
-  id or versions of its own.
+  id or versions of its own. It is checked by that definition, alone or in a list: in the example model an
+  `address` must have a `city`.
 
 ## Writing
 
@@ -89,13 +90,14 @@ curl -s -w '\n%{http_code}\n' -X PUT "$LDS/ns/Person/ola?timestamp=2020-01-01T00
 
 - `?timestamp=` on a write is the valid time of the new version; on a read, the instant to read as of. It
   needs a time and `Z` or an offset; in a URL a `+` is `%2B` (`2022-01-01T00:00:00%2B01:00`). Times are kept in
-  UTC.
+  UTC, to the microsecond in memory and in PostgreSQL.
 - A version holds from its valid time until the next one. Versions can be written in any order; a write at
   exactly the valid time of a version replaces that version and touches no other.
 - A read gives the latest version not after the instant: `GET "$LDS/ns/Company/globex?timestamp=2021-06-01T00:00:00Z"`.
   Before the first version: 404. Without `timestamp`: as of now, so a version in the future is not seen yet.
 - `GET "$LDS/ns/Company/globex?timeline"` gives every version, oldest first:
-  `[{"version": "2020-01-01T00:00Z[Etc/UTC]", "document": {...}}, ...]`.
+  `[{"version": "2020-01-01T00:00Z[Etc/UTC]", "document": {...}}, ...]`; a delete is
+  `{"version": "2025-01-01T00:00Z[Etc/UTC]", "deleted": true}`, with no document.
 - To show what changed between two dates, read both instants (or the timeline) and compare them yourself;
   LDS has no diff. `lds:query` has a guided tour of the time machine.
 
@@ -113,10 +115,11 @@ and search are in the GraphQL API (`lds:query`; only with a model that is a Grap
 
 ## Deleting
 
-`DELETE "$LDS/ns/Person/per?timestamp=2022-01-01T00:00:00Z"` answers 204. It writes a **tombstone**, an empty
-version: from that time until the next version the document is not there (404, not in lists); earlier versions
-are still read at their times. No request removes a version for good. Links to a deleted document stay as they
-are. A delete of an id never written also writes a tombstone.
+`DELETE "$LDS/ns/Person/per?timestamp=2022-01-01T00:00:00Z"` answers 204. It writes a **tombstone**, a version
+that says the document is deleted (`"deleted": true` in the timeline): from that time until the next version the
+document is not there (404, not in lists); earlier versions are still read at their times. No request removes a
+version for good. Links to a deleted document stay as they are. A delete of an id never written also writes a
+tombstone.
 
 ## Parts and links
 
@@ -129,14 +132,16 @@ curl -s -w '\n%{http_code}\n' -X PUT "$LDS/ns/Person/ola/employer/Company/globex
 Both are answered `200` with `{"saga-execution-id":"..."}` when the write is done.
 
 - A part is a field by its path. `PUT` replaces that field (not a merge), checks the whole document, and writes
-  the whole document as a new version. `DELETE` of a part removes the field (not checked against the model).
+  the whole document as a new version. `DELETE` of a part removes the field (not checked against the model); when
+  the document does not have the field, the new version is the document as it was.
 - A link has its own address, `/<link field>/<TargetEntity>/<target id>`. `PUT` adds it (a list gets it at its
   end; a single link field is replaced), `GET` answers 200 when it is there and 404 when not, `DELETE` removes
   it and is always 200, with no body. A link there already is answered 200 with no body, and nothing is written.
 - Both read the document at the time of the request first: when it has none then, the answer is 404.
 - Parts and links wait for the write, as whole documents do; `sync=false` answers before it is done.
-- Paths stop at a list (`/ns/Company/c/about/languageText` is 400) and, with a GraphQL schema as model, at an
-  embedded object (`/ns/Person/ola/address/city` is 400): write the whole part instead.
+- Paths go into an embedded object (`/ns/Person/ola/address/city` reads `["Oslo"]`, and a `PUT` of `"Bergen"`
+  there changes it), and stop at a list (`/ns/Company/c/about/languageText` is 400): write the whole list
+  instead.
 - Writes of one document are done one at a time, in the order they come.
 
 ## Sending again
@@ -173,8 +178,8 @@ Both take `LDS` (with the `http.prefix` when there is one) and `NS` from the env
 - The list of an entity type over REST has no ids and no pages; with a model of JSON Schema files there is no
   GraphQL API either, so ids come only from the documents themselves.
 - An id is free text of at most 1024 bytes of UTF-8 with no `/` and no control character; percent-encode it in the
-  address (`jq -rn --arg id "a+b" '$id|@uri'`). Field names with `.` come back as nested objects. With the memory
-  provider everything is gone when LDS stops (`lds:start` for keeping data).
+  address (`jq -rn --arg id "a+b" '$id|@uri'`). Field names come back as written, also `a.b` or `x[3]`. With the
+  memory provider everything is gone when LDS stops (`lds:start` for keeping data).
 - Search (GraphQL only, needs Solr) finds documents by the words of their texts; not by numbers, dates or links.
 - A body that is not JSON is answered 400 with the line and column where reading stopped; another content type
   415.

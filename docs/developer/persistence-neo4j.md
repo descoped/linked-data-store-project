@@ -55,14 +55,17 @@ checks that `persistenceProviderId()` returns the same value. Both are `neo4j` i
 | `VERSION` relationship | From the document node to a root | `from`, `to` | One version of the document. It is valid from `from`, its [valid time](../glossary.md#valid-time), until `to`; `to` is not part of it. Both are date-times in the zone `Etc/UTC`. |
 | Root | `<entity>_E`, for example `Person_E` | `type: 'map'`, `path: '$'`, and `deleted: true` on a version that marks the document as deleted (a [tombstone](../glossary.md#tombstone)) | The object that the document of one version is. |
 | Node below the root | `<entity>_E` | `type`, `path`. A node that holds a value also has `value`, `hashOrValue` and `namespace`. | One node for every object, array, value and null of the document. |
-| `EMBED` relationship | From a node to a node below it | `path`, and `index` for an item of an array | `path` is the name of the field, or `[]` for an item of an array. `index` is the place of the item in the array. |
+| `EMBED` relationship | From a node to a node below it | `path`, and `index` for an item of an array | `path` is the name of the field as it is written, or `[]` for an item of an array. `index` is the place of the item in the array. Only an item has an `index`, so a field named `[]` is told from an item. |
 | `REF` relationship | From the root or a node to a document node | `path`, and `index` for an item of an array | A [link](../glossary.md#link). It starts at the object that has the link field, or at the array that holds the link, and points at the document node of the target, in the same namespace. |
 
 ### Node types and values
 
 `type` is what the document holds at that place, not what the model says: `map`, `array`, `string`, `number`,
 `boolean` or `null`. `path` is the path from the root with `[]` for an item of an array: `$.address.city`,
-`$.friends[]`. The place of an item is not in `path`; it is `index` on the relationship that leads to the node.
+`$.friends[]`. The place of an item is not in `path`; it is `index` on the relationship that leads to the node. A
+name in `path` is written as every provider writes a path (`FieldName` of the API module): a `\` before each `.`,
+`[`, `]` and `\` of the name, so the field `a.b` has the path `$.a\.b` and a field named `[]` the path
+`$.\[\]`.
 
 A node of type `string`, `number` or `boolean` has a `value`. A whole number that fits in a `long` is stored as a
 whole number. Every other number is stored as a `double`, also a whole number that a `long` does not hold. A node
@@ -109,8 +112,8 @@ and the version before it is valid until the new one. The last version is valid 
 old root and everything below it are deleted first.
 
 A tombstone is a version whose root has `deleted: true` and nothing below it. An
-[as-of read](../glossary.md#as-of-read) leaves it out. A read of the versions of a document gives it as an empty
-document.
+[as-of read](../glossary.md#as-of-read) leaves it out. A read of the versions of a document gives it as a deleted
+document, whose tree is null (`versionOf`), as the other providers do.
 
 Every date-time that goes to Neo4j is first moved to the zone `Etc/UTC` (`Neo4jPersistence.inUtc`). Neo4j tells
 two values of the same instant apart when their zones differ, also `Z` and `Etc/UTC`, and a version is matched by
@@ -398,8 +401,10 @@ is one document.
 `Neo4jPersistence.toDocument` makes the document of a record:
 
 1. The key is the namespace and the entity type that were asked for, the `id` of `r` and the `from` of `v`.
-2. For each leaf, `computePath` makes the path from the relationships: `.name` for a field, `[index]` for an item
-   of an array.
+2. For each leaf, `computePath` makes the path from the relationships: `[index]` for a relationship with an
+   `index` (an item of an array), and for any other `.` and the name of the field with its escapes (`FieldName`).
+   So a field whose name holds `.`, `[` or `]`, or is `[]`, is read back as the field it is
+   (`Neo4jRoundTripTest`, and the shared suite).
 3. `toLeaf` makes a `FlattenedDocumentLeafNode`. A node with the property `id` is the document node that a link
    points at, and gives the text `/Label/id`. Any other node gives what its `type` says. A number is given as the
    text of the number.
@@ -418,7 +423,7 @@ orders them, capital letters before small ones. The items of an array keep their
 |---|---|
 | `readDocument` | Matches the document node by label, `namespace` and `id`, and the version that is valid at the time and is not a tombstone. The first record is the answer. |
 | `readDocuments` | Matches the document nodes of the label in the namespace, with the version that is valid at the time and is not a tombstone. The range is on `r.idOrder`. |
-| `readDocumentVersions` | Matches every version of one document, also a tombstone. The bounds of the range are on `v.from`, and the order is `v.from`. |
+| `readDocumentVersions` | Matches every version of one document, also a tombstone, which is given as a document whose tree is null (`deleted()` is true, `versionOf`). The bounds of the range are on `v.from`, and the order is `v.from`. |
 | `readAllDocumentVersions` | Matches every version of every document node of the label in the namespace, ordered by `r.idOrder` and then `v.from`. A tombstone is given as a document whose tree is null (`deleted()` is true). One statement; a record is taken from the driver when a document is asked for. |
 | `readTargetDocuments` | Goes from the source document and its version at the time, down `EMBED` to the node whose `path` is the path of the link without its last part, along the `REF` whose `path` is the last part, to the target document node. The bounds of the range are on the `idOrder` of the target. Each target is taken once. Then it matches the version of the target that is valid at the time and is not a tombstone. The order and the limit come after that, so a limit counts the targets that are written. |
 | `readSourceDocuments` | The same path from the other end: from the target document node, back along `REF` and `EMBED` to the root and the document node of the source, with the version of the source that is valid at the time. Each source is taken once. The range is on the `idOrder` of the source. The versions of the target are not looked at: a document is a source also when the target is not written, or is marked as deleted at the time. |
@@ -532,8 +537,12 @@ provider that is a session of the driver and a transaction in it for every check
 the store.
 
 With `neo4j.cypher.show` set to `true`, `Neo4jTransaction` logs every statement before it runs it, at `INFO`,
-with the parameters written into the statement (`interactive`). The statements of the start
-(`Neo4jIndexManagement`) do not go through `Neo4jTransaction` and are not logged in this way.
+with the parameters written into the statement (`interactive`). `interactive` replaces each parameter in one pass
+over the statement, so a text that holds the name of a parameter stays as it is; it escapes a quote and a
+backslash in a text and writes a boolean as `true` or `false`. Run by hand, the logged statement gives what the
+statement gives with its parameters (`Neo4jTransactionTest.theStatementForTheLogGivesWhatTheStatementGives`).
+The log holds the values of the documents. The statements of the start (`Neo4jIndexManagement`) do not go through
+`Neo4jTransaction` and are not logged in this way.
 
 ```
 ... [XNIO-1 task-2] INFO  i.d.lds.core.persistence.neo4j.Neo4jTransaction - :: CYPHER ::
@@ -607,7 +616,7 @@ docker run --rm --name lds -e LDS_PERSISTENCE_PROVIDER=neo4j -e LDS_NEO4J_DRIVER
 The lines of the log are shortened, and the last one is broken:
 
 ```
-...T23:39:43.821Z ... PersistenceConfigurator - Persistence provider initialization attempt # 1
+...T23:39:43.821Z ... StartAttempts - Persistence provider initialization attempt # 1
 ...T23:39:43.906Z ... DriverFactory - Driver instance 1095849663 created for server uri 'bolt://127.0.0.1:7687'
 ...T23:39:43.964Z ... ExponentialBackoffRetryLogic - Transaction failed and will be retried in 1114ms
 ...
@@ -679,9 +688,9 @@ namespaces, entity types or ids of its own.
 |---|---|---|
 | `Neo4jPersistenceIntegrationTest` | Neo4j, TestNG | The shared suite, `PersistenceIntegrationTest` of `linked-data-store-persistence-provider-tck`. The class only starts the provider and closes it. |
 | `Neo4jProviderTest` | Neo4j, JUnit | What the suite does not cover: a document, a version, a link and each delete stay in their own namespace; a link at the top of a document; the limit of linked documents; a document that is linked twice; nulls; names of any characters; the range of `findDocument`; a short text that is the hash of a long one; a list of 1000 documents; documents on demand; a version written again; a document written at the time it was marked as deleted; a version in another zone; a cancelled transaction; ending a transaction twice; instances that start together; a plain index in place of the constraint. |
-| `Neo4jRoundTripTest` | Neo4j, JUnit | Documents of different shapes written and read back: the JSON files in `src/test/resources`. |
-| `Neo4jTransactionTest` | Neo4j, JUnit | The session is closed at commit and at cancel; a statement is run when its stream is subscribed to; a statement that fails fails its stream and nothing else; a commit that fails; the statement as it is logged. |
-| `Neo4jDocumentWriterTest` | No Neo4j, JUnit | The parameters of a document and the text of the statement: order and parents of the nodes, links and what is not a link, long texts, large numbers, a document that is no object, the statement made once. |
+| `Neo4jRoundTripTest` | Neo4j, JUnit | Documents of different shapes written and read back: the JSON files in `src/test/resources`, and a field named `[]`, also one that holds a link. |
+| `Neo4jTransactionTest` | Neo4j, JUnit | The session is closed at commit and at cancel; a statement is run when its stream is subscribed to; a statement that fails fails its stream and nothing else; a commit that fails; the statement as it is logged, which run by hand gives what the statement gives. |
+| `Neo4jDocumentWriterTest` | No Neo4j, JUnit | The parameters of a document and the text of the statement: order and parents of the nodes, links and what is not a link, long texts, large numbers, a document that is no object, the statement made once, a name whose syntax of a path is escaped in the path of its node. |
 
 `SpecificationBuilder` and `TestSpecificationElement` build a specification for the tests. `LoopbackPorts`
 publishes every port of a container on 127.0.0.1 only; Testcontainers finds it through
@@ -709,10 +718,6 @@ Not finished: `Transaction.close` commits. The rule is that a transaction commit
 `Neo4jTransaction` inherits `close` from the persistence interface, so a `try` block that is left by an exception
 commits what its statements have done so far, unless a statement itself failed.
 
-Not finished: the statement that `neo4j.cypher.show` logs cannot always be run by hand. `interactive` writes
-nothing for a boolean (`{name: 'vegetarian', value: }`) and does not escape a quote in a text
-(`value: 'it's mine'`). The log also holds the values of the documents.
-
 Not finished: `TransactionStatistics` are never filled.
 
 Not finished: nothing removes a document node that was created for a link, when the link is gone and the
@@ -729,18 +734,6 @@ the connection pool or the time the driver keeps trying.
 Not finished: `persistence.initialization.max-wait-seconds` does not bound the start when Neo4j cannot be
 reached. One call takes from about half a minute to about a minute by itself, also when the key is 0 (see
 Configuration).
-
-Not finished: a document with a field named `[]` is written and then cannot be read. The writer gives the
-`EMBED` relationship of that field the `path` `[]` and no `index`, as `Neo4jDocumentWriter.record` shows, and
-`Neo4jPersistence.computePath` takes every `EMBED` with the `path` `[]` for an item of an array and reads its
-`index`: `toDocument` fails with `Uncoercible: Cannot coerce NULL to Java Number`. A list that holds such a
-document fails in the same way. Core accepts such a field in a document of the example model (answer 201).
-
-Not finished: the name of a field is not told from a path when a document is read. `computePath` joins the
-names with dots, so a field named `a.b` is read back as an object `a` with a field `b`, and a field named
-`x[3]` as an array `x` with one item: a document written as `{"a.b":1,"x[3]":2}` is read as
-`{"a":{"b":1},"x":[2]}`. Core accepts such fields in a document of the example model, and the provider `mem`
-reads them back in the same way.
 
 Other things to know:
 

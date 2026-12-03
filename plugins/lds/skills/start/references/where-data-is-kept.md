@@ -114,8 +114,32 @@ LDS_TXLOG_CONFIG_POSTGRES_DRIVER_PASSWORD=lds
 LDS_TXLOG_CONFIG_POSTGRES_DRIVER_DATABASE=txlog
 ```
 
-The database must be there; LDS makes its tables, and with search the table of the index queue.
+The database must be there, and empty or written by LDS 3.0.2: LDS makes its tables, and with search the table of
+the index queue. A database that an earlier LDS wrote its transaction log in is refused at start, after the wait of
+30 seconds, with `PostgreSQL schema 'public' holds topics written by 3.1 ...`; give LDS an empty one.
 `LDS_TXLOG_RAWDATA_PROVIDER=memory` keeps it in memory until LDS stops and needs no other key.
+
+Four more keys, each left out unless it is needed. A start was given these three together and ran:
+
+```
+LDS_TXLOG_CONFIG_POSTGRES_DRIVER_TCP_KEEP_ALIVE=true
+LDS_TXLOG_CONFIG_POSTGRES_DRIVER_SSL_MODE=disable
+LDS_TXLOG_CONFIG_RAWDATA_POSTGRES_PUBLISH_LOCK_TIMEOUT_MS=5000
+```
+
+- `..._TCP_KEEP_ALIVE`: `true` notices a PostgreSQL that has gone away. Default `false`.
+- `..._SSL_MODE`: the TLS of the connections, `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`;
+  empty is `prefer`. With `require` and a PostgreSQL without TLS, LDS tried again for the whole wait and ended with
+  `The server does not support SSL.`
+- `LDS_TXLOG_CONFIG_POSTGRES_DRIVER_SSL_ROOT_CERT`: the file, in the container, of the certificates that sign
+  PostgreSQL's, such as `/lds/conf/root.crt`; only with `verify-ca` or `verify-full`. With another mode LDS does not
+  start: `Configuration 'postgres.driver.ssl-root-cert' needs 'postgres.driver.ssl-mode' verify-ca or verify-full;
+  ...`.
+- `..._PUBLISH_LOCK_TIMEOUT_MS`: how long a write waits for its transaction log, in milliseconds, before it fails;
+  empty is as long as it takes.
+
+Every key and its meaning:
+https://lds.descoped.io/docs/user/configuration/#the-transaction-log-1.
 
 ### Search with Solr
 
@@ -161,7 +185,7 @@ txlog.config.postgres.driver.password=${db.password}
 
 ```sh
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.1
+  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.2
 ```
 
 `db.host` and `db.password` are now keys of a file, so `-e LDS_DB_HOST=...` can move them. The user `lds` and the

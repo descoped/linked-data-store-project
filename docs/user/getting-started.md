@@ -296,8 +296,8 @@ Schema validation error: [$.name: integer found, string expected]
 A field that the model does not have is not refused: LDS writes it with the document.
 [The model](model.md) tells what LDS checks.
 
-Not finished: with a GraphQL model, as the example model is, LDS does not check the inside of a single embedded
-object such as `address`; [The model](model.md#shapes-that-do-not-work-as-written) tells more.
+An embedded object such as `address` is checked against its type: `{"name": "Kari", "address": {"city": 7}}` is
+refused with `Schema validation error: [$.address.city: integer found, string expected]`.
 
 A body that is not JSON is refused before it is checked, with the place of the fault:
 
@@ -440,7 +440,7 @@ HTTP/1.1 200 OK
     }
   },
   {
-    "version": "2026-11-24T23:37:56.911Z[Etc/UTC]",
+    "version": "2026-12-03T19:13:15.328472Z[Etc/UTC]",
     "document": {
       "name": "Ola",
       "address": {"city": "Oslo", "street": "Storgata 1"}

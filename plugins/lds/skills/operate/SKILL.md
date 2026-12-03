@@ -11,7 +11,7 @@ description: >
   "LDS in production".
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.1
+  lds-version: 3.0.2
 ---
 
 # Operate Linked Data Store
@@ -88,16 +88,16 @@ that holds its `compose.yaml` (as `lds:start` sets it up; the services are `lds`
 {
   "status": "DEGRADED",
   "checks": {
-    "persistence": {"status": "UP", "millis": 9},
-    "sagaLog": {"status": "UP", "millis": 1, "logs": 30},
-    "transactionLog": {"status": "UP", "millis": 1, "keepsMessages": true},
+    "persistence": {"status": "UP", "millis": 17},
+    "sagaLog": {"status": "UP", "millis": 2, "logs": 30},
+    "transactionLog": {"status": "UP", "millis": 5, "keepsMessages": true},
     "search": {"status": "DEGRADED", "millis": 2000, "error": "no answer within 2000 ms"},
     "indexQueue": {
       "status": "UP",
-      "millis": 0,
+      "millis": 1,
       "durable": true,
-      "updates": 1,
-      "oldest": "2026-11-24T23:28:06.296514Z"
+      "updates": 2,
+      "oldest": "2026-12-03T20:13:29.706836Z"
     }
   }
 }
@@ -143,13 +143,14 @@ The messages to look for, and what each means, are in
 
 `docker stop` sends TERM to the Java program, and LDS stops in order: new requests get `503`, the requests being
 handled get up to 10 seconds, the writes under way get up to 10 seconds more, then each part is stopped in the
-reverse order of its start (the index queue and its worker, the search index, the saga log, the store last). The
-log ends with `Leaving.. Bye!` and the container with exit code `143`. An LDS with nothing to finish stopped in
-well under a second.
+reverse order of its start (the index queue and its worker, the search index, the saga log, the store last). Each
+part gets its time (10 seconds) and is then interrupted, so the stop goes on: a write that did not end stays in the
+saga log, and with the saga log in PostgreSQL the next start completes it. The log ends with `Leaving.. Bye!` and
+the container with exit code `143`. An LDS with nothing to finish stopped in well under a second.
 
 Docker kills a container that has not stopped 10 seconds after `docker stop`, and an LDS with a write held up in a
-store can need 30 seconds or more. A kill before LDS has stopped is a crash for the writes under way. So give it
-time:
+store needs longer: in a run with a write held up in PostgreSQL and its caller waiting, the stop took 41 seconds.
+A kill before LDS has stopped is a crash for the writes under way. So give it time:
 
 ```sh
 docker stop -t 60 <container>
@@ -157,8 +158,9 @@ docker compose stop -t 60 lds
 ```
 
 Exit code `137` means the process was killed (`kill -9`, `docker kill`, a stop that ran out of time, or the
-memory limit). Exit code `1` means the start failed. What happens to the writes of a crash is in
-[references/writes-and-recovery.md](references/writes-and-recovery.md).
+memory limit). Exit code `1` means the start failed. A stop while LDS still waits for an engine at start stops what
+it had made and ends with `143` at once; the log says `LDS was asked to end while it started: ...`. What happens to
+the writes of a crash is in [references/writes-and-recovery.md](references/writes-and-recovery.md).
 
 ## What is stored where
 
@@ -166,7 +168,7 @@ memory limit). Exit code `1` means the start failed. What happens to the writes 
 |---|---|---|
 | Documents, every version | memory | PostgreSQL: table `fragment`. Neo4j: the database LDS connects to |
 | Saga log: writes under way and writes given up | memory: a crash loses the writes under way | PostgreSQL: a schema named by `sagalog.config.cluster.owner`, tables `SAGALOG_<cluster>_<instance>_<n>` |
-| Transaction log: one entry for every write | not kept | PostgreSQL: tables `rawdata_message`, `rawdata_content`, `rawdata_metadata` |
+| Transaction log: one entry for every write | not kept | PostgreSQL, in the schema `public` (`txlog.config.postgres.schema`): tables `rawdata_topic` and `rawdata_probe`, and for each topic `rawdata_<n>_message`, `rawdata_<n>_content`, `rawdata_<n>_metadata` |
 | Search index | search is off | Solr: the one core named at the end of `search.index.url` |
 | Index queue: updates Solr has not taken | memory, with search on | PostgreSQL: the table `lds_index_queue` in the database of the transaction log |
 | Model and configuration | your files | read at start, stored nowhere by LDS |
@@ -181,6 +183,9 @@ memory limit). Exit code `1` means the start failed. What happens to the writes 
   PostgreSQL it survives a stop of LDS; in memory (the transaction log not kept, or kept in memory) what Solr has
   not taken when LDS stops is lost, and the log says so at start. A document written while search was off is
   found after a rebuild of the index (below).
+- An update of a version the store no longer holds, as after the documents were restored from an earlier backup,
+  is not sent to Solr: the log says `Storage does not have the version ... only versions before it: it is not sent
+  to the search index` (`WARN`). Rebuild the index after such a restore.
 
 Detail: [Running LDS: What is stored where](https://lds.descoped.io/docs/user/operations/#what-is-stored-where).
 
@@ -188,24 +193,24 @@ Detail: [Running LDS: What is stored where](https://lds.descoped.io/docs/user/op
 
 LDS builds the search index again from the documents when it is started with `search.index.rebuild=true`
 (`-e LDS_SEARCH_INDEX_REBUILD=true`, in a compose file under `environment:` of `lds`). Use it after search was off
-while documents were written, after Solr lost its core or was restored from an older backup, and once for a Solr
-core that LDS 3.0.0 filled. Every version of every document of every entity type is added to the index queue, a
-deleted document as a delete, and sent to Solr. The index is not emptied first, so search answers all the while.
-In a run with two versions of one company and one deleted document, the log said (each message is one line):
+while documents were written, or after Solr lost its core or was restored from an older backup. Every version of
+every document of every entity type is added to the index queue, a deleted document as a delete, and sent to Solr.
+The index is not emptied first, so search answers all the while. In a run with six versions, two of one company
+and a document written and then deleted among them, the log said (each message is one line):
 
 ```
 Rebuilding the search index from storage: [Company, Person] in the namespace ns
 search.index.rebuild is on: every start of every LDS with it rebuilds the search index. It is meant for one start
 of one LDS; turn it off when the rebuild is done
-Every version is added to the index queue (3); the entries the search index took before the rebuild are removed
+Every version is added to the index queue (6); the entries the search index took before the rebuild are removed
 when the queue is empty
-The search index is rebuilt from storage: 3 versions sent, and the entries it took before the rebuild removed
+The search index is rebuilt from storage: 6 versions sent, and the entries it took before the rebuild removed
 ```
 
 When every version is sent, the index removes what it held from before the rebuild (by Solr's clock, less a
-minute): a version storage no longer holds, a type that is no longer searchable, entries of 3.0.0. A queue that
-never empties puts that clean-up off, and the log says so every five minutes. Turn the option off again after the
-rebuild, and give it to one LDS only: with it, every start rebuilds.
+minute): a version storage no longer holds, a type that is no longer searchable. A queue that never empties puts
+that clean-up off, and the log says so every five minutes. Turn the option off again after the rebuild, and give it
+to one LDS only: with it, every start rebuilds.
 
 ## Security: LDS has no authentication
 

@@ -34,7 +34,7 @@ The module has no code that talks to a database and no configuration of its own.
 | `io.descoped.lds.api.persistence.streaming` | `Fragment` and `FragmentType`: one stored piece of one value. |
 | `io.descoped.lds.api.persistence.flattened` | `FlattenedDocument` (a document as leaves by path), `FlattenedDocumentLeafNode` (one leaf, cut into fragments), `PathComparator` (the order of paths). |
 | `io.descoped.lds.api.persistence.json` | `JsonDocument` (a key and a Jackson tree), `JsonToFlattenedDocument` and `FlattenedDocumentToJson` (between a tree and leaves), `JsonTools` (the shared `ObjectMapper` and small conversions). |
-| `io.descoped.lds.api.json` | `JsonNavigationPath`: a path into a document, as the application gives it to a provider. |
+| `io.descoped.lds.api.json` | `JsonNavigationPath`: a path into a document, as the application gives it to a provider. `FieldName`: the name of a field as a step of a path. |
 | `io.descoped.lds.api.specification` | `Specification`, `SpecificationElement`, `SpecificationElementType`, `SpecificationTraversal`, `SpecificationValidator`: the model as a provider sees it. |
 
 `module-info.java` exports all seven packages. It `requires transitive` RxJava and Jackson databind, because the
@@ -91,25 +91,24 @@ Who uses what:
 |---|---|
 | `readDocument(tx, snapshot, ns, entity, id)` gives `Maybe<JsonDocument>` | The version of the document that is valid at `snapshot`. Empty when the document has no version at or before `snapshot`, and when the version valid then is a tombstone. |
 | `readDocuments(tx, snapshot, ns, entity, range)` gives `Flowable<JsonDocument>` | Every document of the entity type as it is at `snapshot`, one for each id, ordered by id in the order of code points (see [Limits and the order of ids](#limits-and-the-order-of-ids)). A document that is marked as deleted at `snapshot` is left out and takes no place in the page. `after` and `before` of the range are ids, both exclusive. The limit counts documents. A backward range gives descending ids. |
-| `readDocumentVersions(tx, ns, entity, id, range)` gives `Flowable<JsonDocument>` | Every version of one document, oldest first, or newest first for a backward range. A tombstone is one of the versions and comes as an empty document. `after` and `before` of the range are valid times, both exclusive. |
+| `readDocumentVersions(tx, ns, entity, id, range)` gives `Flowable<JsonDocument>` | Every version of one document, oldest first, or newest first for a backward range. A tombstone is one of the versions and comes as a deleted document: its tree is null, so `deleted()` is true. `after` and `before` of the range are valid times, both exclusive. |
 | `readAllDocumentVersions(tx, ns, entity)` gives `Flowable<JsonDocument>` | Every version of every document of the entity type, tombstones included, for a rebuild of what is made from the store (the search index). The documents come by id in the order of code points, the versions of one id together, in an order the provider chooses. A tombstone comes as a document whose tree is null, so `deleted()` is true. |
-| `readTargetDocuments(tx, snapshot, query, range)`, with `query` a `LinkQuery(ns, sourceEntity, sourceId, relationPath, targetEntity)` | The documents of `targetEntity` that the source document, as it is at `snapshot`, links to at `relationPath`. Each target is read as it is at `snapshot`; a target that is not there then is left out. |
+| `readTargetDocuments(tx, snapshot, query, range)`, with `query` a `LinkQuery(ns, sourceEntity, sourceId, relationPath, targetEntity)` | The documents of `targetEntity` that the source document, as it is at `snapshot`, links to at `relationPath`, each once, ordered by id as `readDocuments` orders them. `after` and `before` of the range are ids, both exclusive. Each target is read as it is at `snapshot`; a target that is not there then is left out and takes no place in the page: the limit counts the targets that are there. |
 | `readSourceDocuments(tx, snapshot, query, range)`, with `query` a `LinkQuery(ns, targetEntity, targetId, relationPath, sourceEntity)` | The documents of `sourceEntity` that, as they are at `snapshot`, hold a link to the target at `relationPath`. The range is on the ids of the sources. The target does not have to exist. |
 | `findDocument(tx, snapshot, ns, entity, path, value, range)` | The documents of the entity type that, as they are at `snapshot`, hold the text `value` at `path`. `[]` in the path means any element of an array. |
 | `createOrOverwrite(tx, document, specification)` and the same with a `Flowable<JsonDocument>` | Writes versions. A version that is there with the same key is replaced as a whole, and so is a tombstone at the same valid time. Other versions are not touched. The documents of one call may be versions of one document in any order of time. |
 | `markDocumentDeleted(tx, ns, entity, id, version, policy)` | Writes a tombstone at the valid time `version` (see [Deletion markers](#deletion-markers)). |
 | `deleteDocument(tx, ns, entity, id, version, policy)` | Removes one version, or one tombstone, as if it was never written: the version before it is valid until the next one. |
 | `deleteAllDocumentVersions(tx, ns, entity, id, policy)` | Removes every version of one document. |
-| `deleteAllEntities(tx, ns, entity, specification)` | Removes every document of one entity type in one namespace. |
+| `deleteAllEntities(tx, ns, entity, specification)` | Removes every version of every document of one entity type in one namespace, also of an entity type that the specification does not have. |
 | `hasPrevious(tx, snapshot, ns, entity, id)`, `hasNext(...)` give `Single<Boolean>` | Whether a document of the entity type with a smaller, or a greater, id is there at `snapshot`. |
 | `createTransaction(readOnly)` | A new transaction (see [Transactions and their factory](#transactions-and-their-factory)). |
 | `close()` | Releases what the provider holds. The application calls it when it stops. |
 
 A provider stores a document as it is given and gives it back the same: also a field the model does not have, a
 value of another kind than the model says, a null, an array inside an array. The shared suite
-(`PersistenceIntegrationTest`) holds every provider to this and to the table above. One kind of field name does not
-come back the same: a name that holds a `.` or ends in a place in brackets (see
-[From a tree to leaves](#from-a-tree-to-leaves)).
+(`PersistenceIntegrationTest`) holds every provider to this and to the table above, also a field whose name holds
+the syntax of a path, such as `a.b` or `x[0]` (see [From a tree to leaves](#from-a-tree-to-leaves)).
 
 What the application uses today: `readDocument`, `readDocuments`, `readDocumentVersions`,
 `readAllDocumentVersions` (the rebuild of the search index, `IndexRebuild`), `readTargetDocuments`,
@@ -151,9 +150,9 @@ gives `p004`, `p005`; `Range.lastBefore(2, "p003")` gives `p002`, `p001`; `Range
 | `readVersions(tx, ns, entity, id, range)` | The fragments of the versions in the range, tombstones included, oldest first, or newest first for a backward range. `after` is not a strict bound: the version that was valid at that time is the first one, and the bridge drops it. `before` is exclusive. The store may apply the limit, counting versions, or leave it to the bridge. |
 | `readAllVersions(tx, ns, entity)` | The fragments of every version of every document of the entity type, tombstones included: by id, then by version in an order the store chooses, then by path. |
 | `readAll(tx, snapshot, ns, entity, range)` | For every id inside the range, both bounds exclusive, the fragments of the version valid at `snapshot`, by ascending id in the order of code points, or descending for a backward range. A document whose version at `snapshot` is a tombstone is left out. The store may apply the limit, counting the documents it gives, or leave it to the bridge. |
-| `find(tx, snapshot, ns, entity, path, value, range)` | The fragments of every document whose version valid at `snapshot` holds `value` at `path`, by ascending id, or descending for a backward range. The path has no array positions (`$.tags[]`). The value is the bytes as they are stored. The store may give a document that does not hold the value (a false match), and may apply the bounds and the limit of the range. The PostgreSQL provider applies them in its statement; the memory provider reads the direction only. |
+| `find(tx, snapshot, ns, entity, path, value, range)` | The fragments of every document whose version valid at `snapshot` holds `value` at `path`, by ascending id, or descending for a backward range. The path has no array positions (`$.tags[]`). The value is the bytes of the first fragment of the text, as they are stored. The store may give a document that does not hold the value (a false match), and may apply the bounds of the range. The bridge gives it the range without its limit. The PostgreSQL provider applies the bounds in its statement; the memory provider reads the direction only. |
 | `delete`, `deleteAllVersions`, `markDeleted` | As the methods of `RxJsonPersistence` with the same meaning. |
-| `deleteAllEntities(tx, ns, entity, paths)` | Removes every document of the entity type. `paths` are paths of the entity type taken from the specification, for a provider that keeps an index for each path. The list is not complete (see [The specification](#the-specification)). |
+| `deleteAllEntities(tx, ns, entity)` | Removes every version of every document of the entity type, and whatever the store keeps to find them by, at whatever path they hold a value. It is not given the specification, so it does the same for an entity type the specification does not have. |
 | `transactionFactory()`, `createTransaction(readOnly)`, `close()` | The transactions of the provider. |
 | `hasPrevious`, `hasNext` | The bridge does not call them. It answers from its own `readDocuments`. |
 
@@ -178,12 +177,14 @@ leaf. The path of a leaf is built on the way down:
 - An element of an array adds its place in brackets to the last part: `$.tags[0]`, `$.grid[1][0]`.
 - An object with fields and an array with elements are not leaves. They exist through the paths of what is in
   them.
-- A name is not escaped. The way back (`FlattenedDocumentToJson`, below) splits a path at every `.` and reads a
-  `[n]` at the end of a part as a place, so a field whose name holds a `.` or ends in a place in brackets comes
-  back as other fields: `{"a.b": 1, "x[0]": 2}` is read back as `{"a": {"b": 1}, "x": [2]}`, through the bridge and
-  through the Neo4j provider, which builds its tree in the same way. A document with both `"a.b"` and
-  `"a": {"b": ...}` has two leaves on one path, and one of them is lost. Core does not refuse such a name: a `PUT`
-  of the first document is answered 201.
+- A name is written as a step of the path by `FieldName.escape`: a `\` goes before each character of the name
+  that is the syntax of a path (`.`, `[`, `]`) and before each `\`. Any other name is written as it is. So the
+  field `a.b` is the path `$.a\.b`, the field `x[0]` is `$.x\[0\]`, and a document with `"a.b"` and
+  `"a": {"b": ...}` has two leaves on two paths, `$.a\.b` and `$.a.b`. The way back (`FlattenedDocumentToJson`,
+  below) reads the name without its escapes, so every field comes back as it was written, through the bridge and
+  through the Neo4j provider, which writes and reads its paths with `FieldName` too. The shared suite holds every
+  provider to it (`thatAFieldWhoseNameHoldsTheSyntaxOfAPathIsKept`). An escape is a byte of the path, counted in
+  its limit (see [Limits](#limits)).
 
 | `FragmentType` | Leaf | Value as stored |
 |---|---|---|
@@ -202,8 +203,9 @@ with `FragmentType.fromTypeCode`. `FlattenedDocumentLeafNode.valueByOffset` thro
 
 `FlattenedDocument` keeps its leaves in a map ordered by `PathComparator`: a path of fewer parts comes first;
 paths of as many parts are compared part by part; a part of digits comes before a part that is not; two parts of
-digits are compared as numbers, so `$.a[9]` is before `$.a[10]`; other parts are compared as text. Two paths are
-the same only when they are the same text.
+digits are compared as numbers, so `$.a[9]` is before `$.a[10]`; other parts are compared as text. A dot or a
+bracket of a name, after its escape, cuts a path into parts as well; that only places the path among the others.
+Two paths are the same only when they are the same text.
 
 `FlattenedDocument.fragmentIterator()` gives the fragments of the leaves in that order. A leaf makes its fragments
 in `FlattenedDocumentLeafNode.valueByOffset`: a text is encoded to UTF-8 into a buffer of the fragment capacity,
@@ -214,8 +216,8 @@ fragment of no bytes.
 
 Not finished: `valueByOffset` does not return when the capacity is smaller than the bytes of one character of the
 text (a character is 1 to 4 bytes in UTF-8). Seen with a capacity of 1 and the text `å`, and with a capacity of 3
-and a text with an emoji: the call was still running after 3 seconds. Nothing checks the capacity a provider is
-given.
+and a text with an emoji: the call was still running after 3 seconds. The memory provider refuses a capacity of 0
+or less at start; nothing refuses a capacity of 1 to 3.
 
 This document, flattened with a fragment capacity of 8 bytes:
 
@@ -277,7 +279,9 @@ document a deleted one (`deleted()` is true). In a store the tombstone is the on
 the deleted document has no leaves. The type of a path is the type of its first fragment.
 
 `FlattenedDocumentToJson.toJsonNode()` builds the tree. Each leaf is put where its path says, in whatever order
-the leaves come. The elements of an array are in the order of their places, and a place that no leaf names leaves
+the leaves come. A path is read once from start to end: a part is what is between two dots that do not follow an
+escape, a `[` with at most nine digits and a `]` at the end of a part is a place, and a character after an escape
+is part of the name. The elements of an array are in the order of their places, and a place that no leaf names leaves
 no gap. A leaf of type `EMPTY_OBJECT` or `EMPTY_ARRAY` at a place that other leaves put something into takes
 nothing away: the Neo4j provider gives such a leaf for every object and array. A document without leaves is `{}`.
 
@@ -327,8 +331,9 @@ documents:
 2. `RxGroupByTools.groupByOrdered` cuts the stream into groups with the same `DocumentKey`.
 3. Each group is collected into a map from path to fragments (`toMultimap`) and decoded
    (`FlattenedDocument.decodeDocument`). The groups are taken one after the other (`concatMap`).
-4. A deleted document is dropped, unless `includeDeleted` is true (it is true only for the versions of a document).
-5. `FlattenedDocumentToJson` builds the tree, and the result is a `JsonDocument`.
+4. A deleted document is dropped, unless `includeDeleted` is true (it is true only for the versions of a document);
+   kept, it is a `JsonDocument` whose tree is null.
+5. For every other document `FlattenedDocumentToJson` builds the tree, and the result is a `JsonDocument`.
 
 Not finished: no provider makes a streaming-control fragment, so the `takeWhile` of step 1 never ends a stream.
 It uses `Fragment.isStreamingControl` only. Only the test `FragmentOrderTest` makes a streaming-control fragment
@@ -343,9 +348,14 @@ this:
 - The following items of the same group are put in the queue and not passed on (`filter`), so the source is asked
   for the next item.
 - The first item of the next group puts an end mark in the queue of the group before it. So does the end of the
-  source. An error of the source is put in the queue of the group that is open.
+  source. An error of the source after the first group is open is put in the queue of that group, which ends with
+  it after its items, and the stream of groups then completes, so the error reaches the reader once. An error
+  before the first group ends the stream of groups.
 - The `Flowable` of a group reads its queue (`Flowable.generate`, `BlockingQueue.take`) on a thread of its own
   (`Schedulers.newThread()`), until the end mark.
+- A group whose reader cancels it ends without a signal, which no one would receive: when the wait in
+  `BlockingQueue.take` is interrupted by the cancel, and when it takes the cancel mark or an error after the
+  cancel (`RxGroupByToolsTest`).
 
 The result is a [reactive stream](../glossary.md#reactive-stream), and the demand of the reader (backpressure)
 counts groups, so the source is asked for more only when a group is asked for. The items of a group are held in
@@ -355,7 +365,7 @@ after the other with `concatMap` as the bridge reads them: taking 1 group makes 
 2 or 3 groups 31 items, taking 5 groups 51 items.
 
 An error of the source ends the read with that error: with 25 items in groups of 10 and then an error, read with
-`concatMap`, the reader got the first group and then the error.
+`concatMap` and `toList`, the reader got the first two groups and then the error, once.
 
 The state of `groupByOrdered` (the current key and the queues) is made once for each call and cleared when the
 result is subscribed to. One result has one subscriber at a time; it can be subscribed to again after that
@@ -366,20 +376,13 @@ with the keys 1, 1, 2, 1, 1 from a source that gives all its items at once, no a
 queue of a key is used again when the key comes back, and a group clears its queue when its `Flowable` ends.
 
 Not finished: `groupByOrdered` starts a new thread for every group, which in the bridge is every document of a
-list. It keeps an entry for every group in a map and does not remove it. A cancel can fail:
-
-- When a read is cancelled while a group still waits for its next item (a slow store, and a request that times
-  out or a client that goes away), the thread of the group is interrupted in `BlockingQueue.take`, or takes the
-  cancel mark and calls `onError` with `RuntimeException("cancelled")` after its reader has gone. RxJava reports
-  an `UndeliverableException` to its error handler. Seen in 20 of 20 runs of `groupByOrdered` over 5 items and then
-  a source that gives nothing more, read as the bridge reads it and cancelled by a `timeout` of 200 ms.
-- When the groups are read with `group.flowable().toList().toFlowable()` or with
-  `group.flowable().toMultimap(...).toFlowable()` and the reader stops early with `take(1)`, the cancel handler is
-  interrupted in `BlockingQueue.put`, and RxJava reports an `UndeliverableException` caused by
-  `InterruptedException`. This was seen in 50 of 50 runs with each of the two. It was not seen in 50 runs with the
-  chain as the bridge has it, where a `map` stands between `toMultimap` and `toFlowable`, and not with the bridge
-  and the memory provider (a list with `Range.first(1)`, `readDocument`, `hasNext`). A change of that chain in
-  `toDocuments` can bring the error in.
+list. It keeps an entry for every group in a map and does not remove it. A cancel can still fail: when the groups
+are read with `group.flowable().toList().toFlowable()` or with `group.flowable().toMultimap(...).toFlowable()` and
+the reader stops early with `take(1)`, the cancel handler is interrupted in `BlockingQueue.put`, and RxJava
+reports an `UndeliverableException` caused by `InterruptedException`. Seen in 50 of 50 runs with each of the two,
+over 1000 items in groups of 10. It was not seen with the chain as the bridge has it, where a `map` stands between
+`toMultimap` and `toFlowable`, and not with the bridge and the memory provider (a list with `Range.first(1)`,
+`readDocument`, `hasNext`). A change of that chain in `toDocuments` can bring the error in.
 
 ### A list
 
@@ -394,15 +397,16 @@ The key is the id, compared in the order of code points (`IdOrder.CODE_POINTS`),
 | Method | Provider read | The range given to it | After `toDocuments` |
 |---|---|---|---|
 | `readDocuments` | `readAll` | as it is, with its limit: the provider leaves deleted documents out, so a limit it applies counts the documents of the page | `limit` |
-| `readDocumentVersions` | `readVersions` | without its limit (`Range.unlimited`, which keeps the direction): the first version the provider gives is the one valid at `after`, which `limit` leaves out | `limit`, on the instants of the versions; tombstones are kept |
+| `readDocumentVersions` | `readVersions` | without its limit (`Range.unlimited`, which keeps the direction): the first version the provider gives is the one valid at `after`, which `limit` leaves out | `limit`, on the instants of the versions; tombstones are kept, as documents whose tree is null |
 | `findDocument` | `find` | without its limit: a false match is left out before the limit, so it takes no place in the page | the documents that do not hold the value are dropped, then `limit` |
-| `readSourceDocuments` | `find` | as it is, with its limit | `limit`; the documents are not checked |
+| `readSourceDocuments` | `find` | without its limit, as for `findDocument` | the documents that do not hold the link at the path are dropped, then `limit` |
 | `readAllDocumentVersions` | `readAllVersions` | none | tombstones are kept, as documents whose tree is null |
 
-`findDocument` asks `find` for the first `fragmentSize` bytes of the UTF-8 text of the value, and afterwards drops
-every document that does not hold exactly the value in a text at the path (`JsonDocument.traverseField`). The
-fragment store may answer with a document that only looks like a match: a number written the same way as the text,
-or a text that begins with the same bytes. Only texts are found; a comment in the code says so.
+`findDocument` and `readSourceDocuments` ask `find` for the first `fragmentSize` bytes of the UTF-8 text of the
+value, and afterwards drop every document that does not hold exactly the value in a text at the path
+(`JsonDocument.traverseField`). The fragment store may answer with a document that only looks like a match: a
+number written the same way as the text, a text that begins with the same bytes, or a version that was written
+again at the same time with another value. Only texts are found; a comment in the code says so.
 
 `hasPrevious` and `hasNext` are `readDocuments` with `Range.lastBefore(1, id)` and `Range.firstAfter(1, id)`, and
 the question whether anything came.
@@ -425,37 +429,30 @@ link exists, so a link may be a dangling reference.
 3. A value counts as a link when it is a text that matches `/(?<entity>[^/]*)/(?<id>[^/]*)` as a whole and its
    entity type is the target entity type asked for. Any other value is skipped. Neither part holds a `/`, so a
    text such as `/Person/a/b` is not a link here; core refuses an id with a `/` (`ResourceContext`).
-4. The ids are sorted in the order of code points (descending for a backward range), cut to the limit of the
-   range, and each target is read with `readDocument` at `snapshot`. A target that is not there gives nothing. A
-   link that is in the field twice gives its target twice.
+4. The ids are sorted in the order of code points (descending for a backward range), each id once, and the bounds
+   of the range are applied to them, `after` and `before` both exclusive (`limit`, with the range unlimited).
+5. Each target is read in turn with `readDocument` at `snapshot`, and the limit of the range is applied to what
+   is read. A target that is not there gives nothing and takes no place in the page. A link that is in the field
+   twice gives its target once.
+
+The shared suite holds the bridge, and the Neo4j provider, to this
+(`thatThePagesOfLinkedDocumentsHoldTheDocumentsInsideTheirBoundsAndNoMissingOne`): with links to `page-c`, a
+missing `page-0ghost`, `page-a`, a target written after the snapshot, `page-b`, `page-a` again and a missing
+`page-zghost`, `Range.first(2)` gives `page-a`, `page-b`, `Range.firstAfter(1, "page-a")` gives `page-b` and
+`Range.last(2)` gives `page-c`, `page-b`.
 
 The path must name the elements of an array with `[]`. `traverseField` does not know a place: with the path
 `$.friends[1]` nothing is visited and `readTargetDocuments` gives nothing.
 
-`readSourceDocuments` is a `find` for the text `/targetEntity/targetId` at the path in the source entity type,
-followed by the steps of a list. It differs from `findDocument` in three things: the range goes to `find` with its
-limit, the value is the whole text and not its first fragment, and the documents are not checked again after the
-find.
+`readSourceDocuments` is the find of `findDocument` for the text `/targetEntity/targetId` at the path in the
+source entity type: `find` is asked with the first fragment of the text, every document that does not hold the
+whole text at the path is dropped, and then the range is applied. So a link whose text is longer than the fragment
+capacity is found, and a source whose link only begins the same, or was replaced by another link at the same
+valid time, is not, and takes no place in a page (`MemoryReverseLinkTest` of the memory provider).
 
 The bridge does not ask the specification whether the path is a link field. A text of the form `/Entity/id` in
 any field is followed when that path is asked for. The Neo4j provider follows only the fields that the
 specification calls links.
-
-Not finished: `readTargetDocuments` uses only the limit and the direction of the range. `after` and `before` are
-not applied. The limit counts links, so a link to a document that is not there takes a place: with the links
-`nobody`, `p001`, `p002`, `p003` and only the last three written, `Range.first(2)` gives `p001` alone. Seen from
-outside with the memory provider, on a link field with the targets `fa`, `fb` and `fc`: the GraphQL arguments
-`first: 1, after: "fa"` give `fa` again, and `hasNextPage` and `hasPreviousPage` are true on every page that was
-asked for.
-
-Not finished: `readSourceDocuments` finds nothing when the link text is longer than the fragment capacity and the
-store keeps a text in pieces. Seen with the memory provider: with a capacity of 8 bytes, two documents hold the
-link `/Person/kari` (12 bytes) and `readSourceDocuments` for `kari` gives none of them; with a capacity of 8192
-it gives both. `readTargetDocuments` gives `kari` with both capacities.
-
-Not finished: `readSourceDocuments` makes the bytes of the link text with `String.getBytes()`, the default charset
-of the JVM, where `findDocument` encodes with UTF-8. On JDK 27 the default is UTF-8, so the two differ only when
-the JVM is started with another `file.encoding`.
 
 ## Limits and the order of ids
 
@@ -468,7 +465,7 @@ the JVM is started with another `file.encoding`.
 | `NAMESPACE_BYTES` | 64 | a namespace |
 | `ENTITY_BYTES` | 128 | the name of an entity type |
 | `ID_BYTES` | 1024 | the id of a document |
-| `PATH_BYTES` | 1024 | the path of a value as it is stored: `$`, then `.` and the name of each field, and `[]` for each array (`$.address.street`, `$.tags[]`) |
+| `PATH_BYTES` | 1024 | the path of a value as it is stored: `$`, then `.` and the name of each field, with its escapes, and `[]` for each array (`$.address.street`, `$.tags[]`, `$.a\.b`) |
 | `ARRAY_LEVELS` | 32 (arrays, not bytes) | the arrays on the path of a value, the arrays that hold arrays included |
 
 The store with the least room sets them: PostgreSQL 18. One entry of its primary key holds the namespace, the entity
@@ -520,10 +517,12 @@ every fragment of the version (`Fragment.timestamp()`).
   any order of time.
 - A write at the valid time of a version that is there replaces it.
 - The precision of a valid time is the provider's. The memory provider (`MemoryRxPersistence.toTuple`) and the
-  PostgreSQL provider (`PostgresPersistence.instantOf`) keep a version to the millisecond: a version comes back cut
-  to whole milliseconds, and two writes of one document within the same millisecond are one version, the later
+  PostgreSQL provider (`PostgresPersistence.instantOf`) keep a version to the microsecond: a version comes back cut
+  to whole microseconds, and two writes of one document within the same microsecond are one version, the later
   replacing the earlier. The Neo4j provider keeps the time as it is given. Core does not cut a time a request
-  names; a write that names none gets the time of its turn, to the microsecond (`DocumentLocks.timeOfTurn`).
+  names; a write that names none gets the time of its turn, to the microsecond (`DocumentLocks.timeOfTurn`). The
+  shared suite keeps two versions three microseconds apart, in one millisecond
+  (`thatVersionsAMicrosecondApartAreEachKept`).
 
 How times are compared in this module:
 
@@ -563,18 +562,19 @@ A document is not removed when a user deletes it. `markDocumentDeleted` writes a
   such a fragment.
 - `toDocuments` drops a deleted document for `readDocument`, `readDocuments`, `findDocument` and
   `readSourceDocuments`. For `readDocumentVersions` it keeps it, and the tombstone comes out as a `JsonDocument`
-  with the tree `{}`. `readAllDocumentVersions` gives it as a `JsonDocument` whose tree is null.
+  whose tree is null, as `readAllDocumentVersions` gives it. An empty document, `{}`, is a version of its own and
+  is not a tombstone.
 - A tombstone is valid like any version: until the valid time of the next version. A write at the valid time of
   the tombstone replaces it. `deleteDocument` at the valid time of the tombstone removes it, and the version before
   it is valid again.
 - A tombstone may be written for a document that has no version yet.
 
-`JsonDocument.deleted()` is true when the tree is null. Only `readAllDocumentVersions` gives such a document, in
-the bridge and in the Neo4j provider; the rebuild of the search index reads `deleted()` to send a tombstone as a
-delete (`IndexRebuild`). Every other read gives a tombstone, when it gives one at all, with `jackson()` equal to
-`{}` and `deleted()` false; the Neo4j provider does the same (`Neo4jPersistence.toDocument`). The application also
-checks `deleted()` after some of its other reads (`ManagedResourceHandler`, `ReferenceResourceHandler`); with the
-three providers that check is never true.
+`JsonDocument.deleted()` is true when the tree is null. `readDocumentVersions` and `readAllDocumentVersions` give
+such a document, in the bridge and in the Neo4j provider (`Neo4jPersistence.versionOf`). The timeline of a
+document over REST shows it as `"deleted": true` (`ManagedResourceHandler`), and the rebuild of the search index
+reads `deleted()` to send a tombstone as a delete (`IndexRebuild`). Every other read leaves a tombstone out. The
+application also checks `deleted()` after some of those reads (`ManagedResourceHandler`,
+`ReferenceResourceHandler`); with the three providers that check is never true.
 
 What a user sees of a tombstone through REST, its timeline and the reads around it, is in
 [A delete in time](../user/concepts.md#a-delete-in-time).
@@ -591,9 +591,11 @@ texts and are dangling references from the valid time of the tombstone.
 
 Every call of both interfaces takes a `Transaction`. A provider makes it in `createTransaction(readOnly)` and
 casts it back to its own class when it is used, so a transaction works only with the provider that made it.
-`readOnly` is a hint: `true` when the work only reads. The memory provider takes its read lock for it and its
-write lock otherwise (`MemoryTransactionFactory`), the Neo4j provider opens its session with the access mode
-`READ` or `WRITE` (`Neo4jTransactionFactory`), and the PostgreSQL provider does not look at it.
+`readOnly` is `true` when the work only reads. The memory provider takes its read lock for it and its write lock
+otherwise (`MemoryTransactionFactory`), and a read transaction of it refuses to write. The Neo4j provider opens its
+session with the access mode `READ` or `WRITE` (`Neo4jTransactionFactory`). The PostgreSQL provider rolls a write
+transaction back at its commit when a statement in it failed, and commits a read transaction as it is
+(`PostgresTransaction`).
 
 `Transaction` has two methods, each giving a `CompletableFuture<TransactionStatistics>`:
 
@@ -623,11 +625,9 @@ calls it. `RxPersistence.transactionFactory()` gives the factory; `RxJsonPersist
 
 Not finished: the invariant of the repository is that a transaction commits only when asked and rolls back otherwise.
 `Transaction.close()` commits. A block that ends with an exception therefore commits what it wrote before the exception.
-`PostgresTransaction` and `Neo4jTransaction` do not override `close()`, and `MemoryTransaction.close()` commits in the
-same way. `MemoryInitializer` reads the key `persistence.mem.transaction.cancel-on-close`, with which `close()` would
-cancel, but does not name it in `configurationKeys()`, so the key never reaches it and `close()` always commits. Seen
-with the memory provider: a document written in a `try`-with-resources block that then throws is read afterwards; a
-document written in a transaction that is ended with `cancel()` is not. The writes of the application do not end with
+`PostgresTransaction`, `Neo4jTransaction` and `MemoryTransaction` do not override `close()`. Seen with the memory
+provider: a document written in a `try`-with-resources block that then throws is read afterwards; a document
+written in a transaction that is ended with `cancel()` is not. The writes of the application do not end with
 `close()` (`WriteTransaction`); its reads, and the tests, do.
 
 ## How a provider is found
@@ -664,14 +664,15 @@ in the `module-info.java` of the provider and the file
    `IllegalArgumentException` with `Configuration missing for: [<keys>]`.
 6. It calls `initialize` with the value of `namespace.default`, a map of exactly those keys and their values, and
    the names of the entity types (`Specification.getManagedDomains()`).
-7. When `initialize` throws a `RuntimeException`, it waits a random time from half a second to a second and a
-   half (`Jitter.around(1000)`), never past the end of the wait, and tries again, until
-   `persistence.initialization.max-wait-seconds` have passed (see
+7. When `initialize` throws an `IllegalArgumentException` or a `ProviderException`, a fault of the configuration
+   that no later attempt mends (a value that is not a number, a fragment capacity of 0), the start stops at once.
+   Any other `RuntimeException` (an engine that is not up yet): it waits a random time from half a second to a
+   second and a half, never past the end of the wait, and tries again, until
+   `persistence.initialization.max-wait-seconds` have passed (`StartAttempts.until`; see
    [Trying again at start](core-application.md#trying-again-at-start)). Then the exception stops the start. Only
    step 7 is tried again: a fault of the steps before it stops the start at once.
 
-A provider gets only the keys it names in `configurationKeys()`. A key it reads but does not name is never in the
-map (the memory provider has one, see [Transactions and their factory](#transactions-and-their-factory)).
+A provider gets only the keys it names in `configurationKeys()`.
 
 Of the three providers, none reads `defaultNamespace` (the namespace comes with every call), and only Neo4j reads
 `managedDomains`.
@@ -730,33 +731,24 @@ its properties, that property and what is below it. The visitor gets the ancesto
   `friends`, `$.friends[]` the element of its items, `$.nope` the element of `Person`, and `$.address.city` the
   element `address`, because `address` has no properties there.
 
-What this module does with the specification: `RxJsonPersistenceBridge.deleteAllEntities` walks the entity type
-with `SpecificationTraversal` and gives the path of every element to `RxPersistence.deleteAllEntities`. The
-bridge uses the specification nowhere else. The model tells a provider one thing: which fields are links. The
+The bridge does not read the specification it is given: a write and `deleteAllEntities` pass it by, and the
+store deletes what it holds of the entity type. The model tells a provider one thing: which fields are links. The
 Neo4j provider reads that.
-
-Not finished: `RxJsonPersistenceBridge.deleteAllEntities` for an entity type that the specification does not
-have throws a `NullPointerException` from the call itself.
-
-Not finished: the paths that `deleteAllEntities` gives are not all the paths of the entity type. The walk does
-not follow `getItems()`, so nothing below an array is in the list, and an array is given without `[]`. With the
-example model the list is `$`, `$.address`, `$.born`, `$.employer`, `$.friends`, `$.name` for `Person` and `$`,
-`$.about`, `$.founded`, `$.name` for `Company`. The paths that documents of these entity types have fragments at,
-such as `$.friends[]`, `$.address.city` and `$.about[].languageText`, are not in it. The memory provider clears
-the index of each path it is given (`MemoryRxPersistence.deleteAllEntities`), and the PostgreSQL provider does
-not use the paths.
 
 ## JsonNavigationPath, JsonDocument, JsonTools
 
 `JsonNavigationPath` is a path as the application gives it to a provider: an array of parts, the first `$`, then
 field names, and `[]` for the elements of an array. `from("$.name[].first")` parses the text form into the parts
-`$`, `name`, `[]`, `first`, and `serialize()` writes it back. `popBack()` is the path without its last part and
+`$`, `name`, `[]`, `first`, and `serialize()` writes it back. A name is written with its escapes, as a provider
+stores the path (`FieldName`), and read without them: `from("$", "p.q").serialize()` is `$.p\.q`, and
+`from("$.p\.q")` has the parts `$`, `p.q`. `popBack()` is the path without its last part and
 `back()` the last part. A part with a place, `[3]`, is parsed and written back too, but `traverseField` does not
 know it: it visits nothing for such a path.
 
 `JsonDocument.traverseField(path, callback)` visits what the document holds at a path. `[]` visits every element
 of an array, so the callback may be called many times; it gets the node and the path with the place of each
-element (`$.name[1].first`). Where the document does not have the path, nothing is visited.
+element (`$.name[1].first`), each name written with its escapes. Where the document does not have the path,
+nothing is visited.
 
 `JsonTools.mapper` is the one `ObjectMapper` (Jackson 3) of this module. `JsonTools.text(node)` is the text of a
 node, or null when the node holds anything else. Use it where a text is taken out of a node that may be of another
@@ -811,7 +803,7 @@ The module reads no configuration. Two values reach it from outside:
 - The fragment capacity is the second argument of `RxJsonPersistenceBridge`. The memory provider takes it from
   the key `persistence.fragment.capacity` (8192 in the defaults of the server). The PostgreSQL provider gives
   `Integer.MAX_VALUE`, so it never cuts a value. What a capacity of a few bytes does is said under
-  `Not finished:` in [Links at this level](#links-at-this-level) and in the section on fragments.
+  `Not finished:` in [From a tree to leaves](#from-a-tree-to-leaves).
 - The keys a provider needs are the ones it names in `PersistenceInitializer.configurationKeys()`.
 
 The keys that select and start a provider are read by `PersistenceConfigurator` in `linked-data-store-core`:
@@ -828,24 +820,26 @@ The tests are in `src/test/java` of the module, in the packages of the classes t
 
 | Class | Kind | What it holds |
 |---|---|---|
-| `FlattenedDocumentToJsonTest` | JUnit | A document is the same after it is taken apart and put together: 16 documents of every shape, leaves in any order, leaves that only say object or array, gaps in arrays, numbers, a deleted leaf. |
+| `FlattenedDocumentToJsonTest` | JUnit | A document is the same after it is taken apart and put together: 16 documents of every shape, leaves in any order, leaves that only say object or array, gaps in arrays, numbers, a deleted leaf, names that hold the syntax of a path, a character after an escape. |
+| `FieldNameTest` | JUnit | A name without the syntax of a path is written as it is, the syntax is escaped, and a step is read back as the name it was written from. |
 | `FlattenedDocumentDecodeTest` | JUnit | A document made of its fragments: a tombstone among them makes the document a deleted one; a path without fragments, a fragment without a type and bytes that are not UTF-8 are errors. |
 | `JsonDocumentTest` | JUnit | What `traverseField` visits, and what it does not visit. |
 | `FragmentOrderTest` | JUnit | The order and the equality of fragments, and the fragments that end a stream. |
 | `IdOrderTest` | JUnit | The order of code points and of UTF-8 bytes, where Java's order differs, `IdOrder.key`, and a text with an unpaired surrogate. |
-| `LimitsTest` | JUnit | The length in UTF-8, a path of the longest length and one byte longer, what an array adds, 32 and 33 arrays. |
+| `LimitsTest` | JUnit | The length in UTF-8, a path of the longest length and one byte longer, what an array adds, an escape counted as the path is stored, 32 and 33 arrays. |
+| `RxGroupByToolsTest` | JUnit | A read cancelled while a group waits for its next item reports nothing to RxJava's error handler, and a group whose source fails ends with that failure, once. |
 | `RxJsonPersistenceBridgeLinkTest` | JUnit | `readTargetDocuments` and `readSourceDocuments` over a store made in the test. |
 | `PathComparatorTest` | TestNG | The order of paths: places as numbers, arrays in arrays, names of digits. |
 | `FlattenedDocumentTest`, `FlattenedDocumentLeafNodeTest` | TestNG | A leaf as one or several fragments, and `decodeDocument`. |
 | `FragmentTest` | TestNG | `computeIndexUnawarePath`. |
-| `JsonNavigationPathTest` | TestNG | Parsing and writing a path, and the malformed paths that are refused. |
+| `JsonNavigationPathTest` | TestNG | Parsing and writing a path, a dot in a name escaped, and the malformed paths that are refused. |
 | `JsonToolsTest` | TestNG | Conversions between tree, map and list, and `JsonTools.text`. |
 | `RxJsonPersistenceBridgeTest` | TestNG | `doReadDocument` and `doReadDocuments` with a range, from fragments made in the test. |
 
 New and revised tests are JUnit 6 with AssertJ; the others are TestNG 7. Both run in one build on the JUnit
 Platform, on the class path.
 
-`Range` and `RxGroupByTools` have no test of their own. Besides `RxJsonPersistenceBridgeLinkTest`, the links, find,
+`Range` has no test of its own. Besides `RxJsonPersistenceBridgeLinkTest`, the links, find,
 versions, tombstones and the delete methods of the bridge are tested through the shared suite,
 `PersistenceIntegrationTest` in `linked-data-store-persistence-provider-tck`, which the memory and PostgreSQL providers
 run with the bridge in front of their stores. A change of the bridge is therefore checked by building those two

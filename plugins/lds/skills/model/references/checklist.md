@@ -4,7 +4,7 @@ Contents: [How to use it](#how-to-use-it) · [GraphQL schema](#graphql-schema) �
 [JSON Schema files](#json-schema-files) · [Loading](#loading) ·
 [From a message to the fix](#from-a-message-to-the-fix)
 
-Each row is what `descoped/lds:3.0.1` did when the shape was tried, and the messages are as LDS wrote them. Depth:
+Each row is what `descoped/lds:3.0.2` did when the shape was tried, and the messages are as LDS wrote them. Depth:
 [Shapes that do not work as written](https://lds.descoped.io/docs/user/model/#shapes-that-do-not-work-as-written),
 [Schemas that LDS refuses at start](https://lds.descoped.io/docs/user/model/#schemas-that-lds-refuses-at-start),
 [Files that LDS refuses at start](https://lds.descoped.io/docs/user/model/#files-that-lds-refuses-at-start),
@@ -40,7 +40,7 @@ cannot use. Test writes find the second kind.
 | A link to an interface: `friends: [Named] @link` | `java.lang.ClassCastException: class graphql.schema.GraphQLInterfaceType cannot be cast to class graphql.schema.GraphQLObjectType ...` | Link to a union of the entity types. |
 | An entity type whose name ends in `Connection`, or a type named as an entity type plus `Edge` (`BookEdge`) | `java.lang.NullPointerException: Cannot invoke "graphql.schema.GraphQLFieldDefinition.getType()" ...` | Rename the type. |
 | A type named `SearchResult` or `TypeFilters` while search is on | `java.lang.IllegalArgumentException: type map already contains SearchResult` | Rename it. |
-| `@reverseLink` declared and written in the model | `java.lang.IllegalArgumentException: json-path must start with '$' in its first element` | Remove it; use `reverseName` on the `@link`. |
+| `@reverseLink` declared and written in the model, with `mappedBy` naming a field: `books: [Book] @reverseLink(mappedBy: "author")` | `java.lang.IllegalArgumentException: json-path must start with '$' in its first element` | Remove it; use `reverseName` on the `@link`. (With `mappedBy: "$.author"` LDS starts, and `books` is a reverse link beside the one LDS makes itself.) |
 
 ### Starts, and does not do what the model says
 
@@ -49,14 +49,12 @@ cannot use. Test writes find the second kind.
 | The same list type twice in one type: `a: [String]`, `b: [String]` | Only the first by field name is a list; the other must be a single value: `$.b: array found, string expected`. | Vary the spelling: `[String]`, `[String!]`, `[String]!`, `[String!]!` are four list types, each checked. |
 | Two lists of one embedded type in one type: `chapters: [Chapter]`, `appendices: [Chapter]` | Only the first by field name is checked. | Give the second its own type: `appendices: [Appendix]`. |
 | One enum on two fields of one type: `earlier: State`, `state: State!` | Only the first by field name is checked. | A second enum with the same names: `earlier: PreviousState`. |
-| A list of an enum: `states: [State]` | Must be an array; the items are not checked (`["Z", 7]` is written). GraphQL answers a wrong item with `null` and an error. | Tell the user; JSON Schema files check items. |
-| A list of lists: `[[String]]` | Must be an array; the items are not checked. | Flatten it, or use a list of an embedded type that holds a list. |
-| A single embedded field: `address: Address` | Not checked at all (`"address": 7` is written). Fields under it cannot be addressed by a path. | A list (`addresses: [Address]`) is checked; or JSON Schema files. Tell the user. |
+| A list of lists: `[[String]]` | Read as a list of texts: `[["a"]]` is refused with `$.m[0]: array found, string expected`. `["a"]` is written, and GraphQL answers each of its items with `null` and `type mismatch error, expected type LIST`. | Flatten it, or use a list of an embedded type that holds a list. |
 | An `ID` field | Not checked on write: a text, a number or an object is written. | `String` for a text that must be checked. |
 | A type named `PageInfo` | LDS starts, and the pages of GraphQL use the model's `PageInfo`: `hasNextPage` is undefined. | Rename it. |
 | A field whose type is an entity type, without `@link`: `owner: Person` | Read as a link (an object there is refused with `$.owner: object found, string expected`), with no reverse link. | Write `@link`. |
 | A list of an entity type without `@link`, when that entity type has a link of its own: `support: [Support]` | Holds one object, not a list (`$.support: array found, object expected`); GraphQL answers it with `null` and `type mismatch error, expected type LIST`. | `@link` for a link; an embedded type for a part. |
-| `!` inside a list of links: `[Book!] @link`, `[Book!]! @link` | When `Book` has a link of its own, every array is refused: `$.works: array found, object expected`. | `[Book] @link` or `[Book]! @link`. |
+| A list of a union without `@link`: `holders: [Holder]` | Its links are checked, and GraphQL cannot answer it: a query that asks for it is answered `500` with no body. | Write `@link`. |
 | `@link` on a field whose type is embedded: `cover: Cover @link` | Wants a text `/Cover/x`, which points at nothing; an object is refused. | Remove `@link`. |
 | A field whose type is an interface: `known: Labelled` | The field is not checked, and the fields of the interface become fields of the entity type (with `label: String!`, every document needs `label`). | Use a union with `@link`, or an embedded type. |
 | A field with an argument that has `!`: `title(upper: Boolean!): String`; or a directive of one's own declared with such an argument | The field becomes required. | No arguments on fields; no directives but `@domain` and `@link`. |
@@ -73,6 +71,7 @@ cannot use. Test writes find the second kind.
 
 | Look for | Message | Fix |
 |---|---|---|
+| No `$ref` at the root: only `$defs`, or `type` and `properties` at the root | `java.lang.IllegalArgumentException: The JSON Schema file schemas/T.json has no "$ref" at its root. It names the definition of the entity type T: "$ref": "#/$defs/T"` | Put the schema in `$defs` under the name of the file, and add the root `$ref` the message names. |
 | `$schema` of another draft | `java.lang.IllegalArgumentException: The JSON Schema of Old says it is "http://json-schema.org/draft-04/schema#". LDS reads JSON Schema 2020-12: https://json-schema.org/draft/2020-12/schema` | `https://json-schema.org/draft/2020-12/schema`, or no `$schema`. |
 | `definitions` at the root | `java.lang.IllegalArgumentException: The JSON Schema of Old has "definitions", which is the keyword of an earlier draft. In JSON Schema 2020-12 it is "$defs".` | Rename to `$defs`, and every `#/definitions/` to `#/$defs/`. |
 | A `$ref` to a definition that is not there | `java.lang.IllegalStateException: Referenced definition does not exist: #/$defs/Missing` | Add the definition to this file. |
@@ -90,9 +89,7 @@ cannot use. Test writes find the second kind.
 
 | Look for | What happens | Fix |
 |---|---|---|
-| No `$defs`: `type` and `properties` at the root | Listed in `?schema`; every request to it is answered `400 Not a managed resource name: "T"`. | Move the schema into `$defs` and add the root `$ref`. |
-| The definition has another name than the file (`Person.json` with `Human`) | The same for `Person`; a write to `/ns/Human/1` is answered `500` with no body. | Name the definition as the file. |
-| `$defs` but no root `$ref` | Documents are not checked at all: `{}` is written although a field is required. | Add `"$ref": "#/$defs/T"`. |
+| The definition has another name than the file (`Person.json` with `Human` and `"$ref": "#/$defs/Human"`) | Listed in `?schema`; every request to `Person` is answered `400 Not a managed resource name: "Person"`, and a write to `/ns/Human/1` `500` with no body. | Name the definition as the file. |
 | A definition of one name in two files, with different content | A document is checked by its own file, its links by the file LDS read first, in an order that is not fixed. | Give such definitions the same content in every file. |
 | A file named in `LDS_SPECIFICATION_SCHEMA` whose name does not end in `.json` (`Firm.schema`) | The last five characters are cut: the entity type is `Firm.s`. | Name files `<Entity>.json`. |
 | A word that is not JSON Schema (`"shownAs"`) | A warning at start: `Unknown keyword shownAs - you should define your own Meta Schema. ...` | Remove it, or use `displayName`. |
@@ -106,7 +103,6 @@ cannot use. Test writes find the second kind.
 | A GraphQL schema in the folder not named `schema.graphql` | `java.nio.file.NoSuchFileException: schemas/schema.graphql` | Rename it, or `-e LDS_GRAPHQL_SCHEMA=schemas/<file>.graphql`. |
 | JSON Schema files without `LDS_GRAPHQL_SCHEMA=` (empty) | LDS looks for `schemas/schema.graphql`: the same message. | Add `-e LDS_GRAPHQL_SCHEMA=`. |
 | Both a `schema.graphql` and `.json` files | Only the GraphQL schema is read. | Keep one form in the folder. |
-| A space after a comma in `LDS_SPECIFICATION_SCHEMA` | `Unable to find resource:  schemas/Book.json` (two spaces). | No spaces: `schemas/Author.json,schemas/Book.json`. |
 | A changed model, LDS not restarted | The old model is still in use. | Restart LDS; check `?schema`. |
 | The name of an embedded type in an address: `/ns/Address` | `GET` is answered `200 []`, `?schema` and a `PUT` with `500`. | Only entity types have addresses. |
 
@@ -118,7 +114,7 @@ cannot use. Test writes find the second kind.
 | `StackOverflowError` | A type that holds itself, in either form |
 | `has no entity type` | No entity type: no `@domain`, or no `.json` file in the folder |
 | `ClassCastException`, `NullPointerException`, `type map already contains`, `json-path must start with '$'` | [GraphQL, ends at start](#ends-at-start) |
-| `The JSON Schema of ...`, `Referenced definition`, `$ref present but unable to resolve`, `InvalidSchemaRefException`, `Unable to find resource` | [JSON Schema, ends at start](#ends-at-start-1) |
+| `has no "$ref" at its root`, `The JSON Schema of ...`, `Referenced definition`, `$ref present but unable to resolve`, `InvalidSchemaRefException`, `Unable to find resource` | [JSON Schema, ends at start](#ends-at-start-1) |
 | `NoSuchFileException` | [Loading](#loading) |
 | `400 Not a managed resource name: "T"` for a type listed in `?schema` | [JSON Schema, starts and does not work](#starts-and-does-not-work) |
 | `400 Not a managed resource name` for a type not listed | The name is not in the model, or its case differs (`/ns/member`). |

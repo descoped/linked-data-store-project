@@ -1,6 +1,6 @@
-# The REST API of LDS 3.0.1: every address, parameter and answer
+# The REST API of LDS 3.0.2: every address, parameter and answer
 
-Every answer here was seen on `descoped/lds:3.0.1` with the example model (`Person`, `Company`). With the
+Every answer here was seen on `descoped/lds:3.0.2` with the example model (`Person`, `Company`). With the
 user's own model the entity types and fields differ; the rules do not. In the examples `$LDS` is the address of
 LDS (`http://localhost:9090` by default) and `$J` is `Content-Type: application/json`. Depth:
 https://lds.descoped.io/docs/user/rest-api/
@@ -86,8 +86,12 @@ Content-Type: application/json
 
 A read gives the document back as written, with these differences: the fields may come in another order, a field
 written as `null` is left out (at any depth; a `null` item of a list is kept), and a whole number beyond 64 bits or
-a decimal with more digits than a double holds comes back changed. A field the
-model does not have is stored and given back (unless the model forbids it, which only JSON Schema files can).
+a decimal with more digits than a double holds comes back changed (`12345678901234567890` as
+`1.2345678901234567E19`). A whole number above 18446744073709551615 is not written at all: the write is answered
+500 (see [refused-writes.md](refused-writes.md)). A field name comes back as written, also one with `.`, `[`, `]`
+or `\` in it (`{"a.b":1,"x[3]":2}`); each such character counts one byte more toward the 1024 bytes of a path. A
+field the model does not have is stored and given back (unless the model forbids it, which only JSON Schema files
+can).
 
 ## Time: timestamp and timeline
 
@@ -101,8 +105,9 @@ delete, the instant of a read. Without it the time is the moment LDS receives th
 | `2021-06-01T00:00:00Z%5BEurope/Oslo%5D`, lower-case `t` and `z` | read; the zone does not change the time |
 | `2021-06-01`, `2021-06-01T00:00:00` (no offset), an unencoded `+`, `+0100` without `:`, empty | 400 `The 'timestamp' query-parameter must follow the ISO-8601 standard. ...` |
 
-Valid times are kept in UTC (to the millisecond with the memory provider): `2022-01-01T00:00:00%2B01:00` and
-`2021-12-31T23:00:00Z` are one version.
+Valid times are kept in UTC: `2022-01-01T00:00:00%2B01:00` and `2021-12-31T23:00:00Z` are one version. In memory
+and in PostgreSQL they are kept to the microsecond: a write at `2020-01-01T00:00:00.123456789Z` is the version
+`2020-01-01T00:00:00.123456Z`. Neo4j kept all nine digits.
 
 ```sh
 curl -X PUT "$LDS/ns/Company/globex?timestamp=2020-01-01T00:00:00Z" -H "$J" -d '{"name": "Globex 2020"}'
@@ -110,7 +115,7 @@ curl -X PUT "$LDS/ns/Company/globex?timestamp=2022-01-01T00:00:00%2B01:00" -H "$
 curl -X PUT "$LDS/ns/Company/globex?timestamp=2030-06-01T12:00:00Z" -H "$J" -d '{"name": "Globex 2030"}'
 ```
 
-| Read | Answer (asked in November 2026) |
+| Read | Answer (asked in December 2026) |
 |---|---|
 | `GET /ns/Company/globex` | `{"name":"Globex 2022"}`: the 2030 version is not valid yet |
 | `GET /ns/Company/globex?timestamp=2019-12-31T23:59:59Z` | 404: before the first version |
@@ -132,10 +137,7 @@ no pages. After `DELETE /ns/Company/globex?timestamp=2025-01-01T00:00:00Z`:
     "version": "2021-12-31T23:00Z[Etc/UTC]",
     "document": {"name": "Globex 2022"}
   },
-  {
-    "version": "2025-01-01T00:00Z[Etc/UTC]",
-    "document": {}
-  },
+  {"version": "2025-01-01T00:00Z[Etc/UTC]", "deleted": true},
   {
     "version": "2030-06-01T12:00Z[Etc/UTC]",
     "document": {"name": "Globex 2030"}
@@ -143,8 +145,9 @@ no pages. After `DELETE /ns/Company/globex?timestamp=2025-01-01T00:00:00Z`:
 ]
 ```
 
-A tombstone is the version with `{}`. Between 2025 and 2030 the document is not there (404, left out of the
-list); before and after it is. `version` can be sent back as `timestamp` with `[` `]` as `%5B` `%5D`:
+A tombstone is the version with `"deleted": true` and no document. Between 2025 and 2030 the document is not
+there (404, left out of the list); before and after it is. `version` can be sent back as `timestamp` with `[` `]`
+as `%5B` `%5D`:
 `?timestamp=2020-01-01T00:00Z%5BEtc/UTC%5D`. A write at the time of a tombstone replaces it; a delete at the
 time of a version replaces that version. No request removes a version for good.
 
@@ -157,12 +160,13 @@ time of the request; when there is none then, every method is answered 404 with 
 |---|---|
 | `GET` | 200: an object or array as it is; a single value inside an array (`["Ola"]`); a missing part or `null` as `[null]` |
 | `PUT` or `POST`, body the new value as JSON (`{...}`, `[...]`, `"Oslo"`) | 200 `{"saga-execution-id":...}`. The whole document with the new part is checked and written as a new version. The part is replaced, not merged. `null` removes the field (`PUT .../name` with `null` is 400 `[$: required property 'name' not found]`). An empty body is 400 `Payload was empty!` |
-| `DELETE` | 200 `{"saga-execution-id":...}`. The field is removed and the document written as a new version. Not checked against the model |
+| `DELETE` | 200 `{"saga-execution-id":...}`. The field is removed and the document written as a new version. Not checked against the model. When the document does not have the field, the new version is the document as it was: `DELETE .../address/city` on `{"name":"N"}` wrote a second version `{"name":"N"}` |
 | other methods | 400 `Unsupported embedded resource method: PATCH` |
 
 - A path cannot go into the items of a list: `/ns/Company/big/about/languageText` is 400. Write the whole list.
-- With a GraphQL schema as the model a path cannot go below a field of an embedded type:
-  `/ns/Person/ola/address/city` is 400 `Not a valid path element: "city"`. With JSON Schema files it can.
+- A path goes into an embedded object, with both forms of model: `GET /ns/Person/ola/address/city` answers
+  `["Oslo"]`, a `PUT` of `"Bergen"` there is 200, and a `PUT` of `7` is 400
+  `Schema validation error: [$.address.city: integer found, string expected]`.
 - A path cannot go through a link: `/ns/Person/kari/employer/Company/acme/name` is 400
   `Resource path cannot navigate through REF property: "employer"`.
 
@@ -223,7 +227,8 @@ transaction log. `GET /source/{source}` answers `{"lastSourceId":"<sourceId>"}` 
 kept, and the answer is `409 Conflict`, `text/plain`: `No transaction log is kept
 (txlog.rawdata.provider=discard), so the last source id of a source is not known`. With `txlog.rawdata.provider`
 set to `memory` or `postgres` (the compose files of `lds:start`) and `txlog.split.sources=false` (the default) only
-`/source/default` is answered. With `txlog.split.sources=true`
+`/source/default` is answered. With `http.prefix` (for example `/api`) it is `/api/source/default`, and it answers
+the last write as without a prefix. With `txlog.split.sources=true`
 each source has its own log, and a `source` with a character other than letters, digits, `_`, `.` and `-` makes
 the write fail with 500.
 
@@ -252,7 +257,7 @@ the write fail with 500.
 | 404 | No document at that time (read, timeline, any method on a part, `GET`/`PUT`/`POST` of a link); a link not there; `/` |
 | 409 | `/source/{source}` when no transaction log is kept |
 | 415 | A body whose content type is not JSON; `text/plain` with the reason |
-| 500 | A failed saga while waiting, a write that waited 10 seconds for a saga, and the gaps below. No body: the reason is in the log of LDS |
+| 500 | A failed saga while waiting (also a whole number above 18446744073709551615 in the document), a write that waited 10 seconds for a saga, and the gaps below. No body: the reason is in the log of LDS |
 | 503 | LDS is stopping; `/health/ready` when a part a write needs does not answer |
 
 ## Bodies and content types
@@ -270,15 +275,12 @@ the write fail with 500.
 
 ## Known gaps
 
-These are the "Not finished" points of LDS 3.0.1 that a user of the REST API meets. Say them when they matter.
+These are the "Not finished" points of LDS 3.0.2 that a user of the REST API meets. Say them when they matter.
 
 - One namespace per LDS.
 - The list of an entity type has no ids and no pages; the REST API has no search and no filter by a field.
-- A field name with a dot or ending in `[n]` does not come back as written: `{"a.b":1}` comes back as
-  `{"a":{"b":1}}`.
 - The name of an embedded type in an address (`/ns/Address`) gives `[]` for `GET` and 500 for `PUT`.
 - Removing a part, and adding or removing a link at its address, are not checked against the model; a required
-  field can be removed this way.
-- With a GraphQL schema as model, a single embedded object (such as `address`) is not checked inside, nor are links
-  inside items of a list of embedded objects.
-- With `http.prefix`, the addresses in `?schema` lack the prefix, and `/source/...` does not find the last write.
+  field can be removed this way (`DELETE /ns/Person/r/name` left the document `{}`).
+- The links inside the items of a list of embedded objects are not checked.
+- With `http.prefix`, the addresses in the answer to `?schema` lack the prefix.

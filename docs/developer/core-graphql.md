@@ -145,8 +145,8 @@ the query, and a query with variables, is sent as JSON.
 The constructor of `UndertowApplication` reads `graphql.enabled` and `graphql.schema`. When GraphQL is enabled and
 the path of a schema file is given, it does this:
 
-1. `parseSchemaFile` reads the file into a `TypeDefinitionRegistry`. The path is tried as a resource of the class
-   path first and as a file after that.
+1. `parseSchemaFile` reads the file into a `TypeDefinitionRegistry`, in UTF-8. The path is tried as a resource of
+   the class loader first, in a folder or in a jar, and as a file after that (`GraphQLModelFileTest`).
 2. `GraphQLSchemaBuilder.parseSchema` makes a graphql-java schema of the registry.
 3. `new GraphQLSchemaBuilder(namespace, persistence, searchIndex, storeReads).getGraphQL(schema)` makes the served
    schema. The namespace is `namespace.default`. The search index is `null` when search is off. `storeReads` holds
@@ -539,7 +539,7 @@ goes on on a worker thread when it has all come.
 
 | Request | What is read |
 |---|---|
-| `GET` | The query parameters `query`, `operationName` and `variables`. `variables` is a JSON object as text. |
+| `GET` | The query parameters `query`, `operationName` and `variables`. `variables` is a JSON object as text. The parameters are read and left in the request, so what runs the query sees them as they came. |
 | `POST` with a content type that holds `application/(.*\+)?graphql` | The whole body is the query. This is tested first. |
 | `POST` with a content type that holds `application/(.*\+)?json` | The body is a JSON object. `query` is the query. `variables` is read when it is there and not `null`. `operationName` is read when it is there. The query parameters `query`, `variables` and `operationName` of the address are not read for a POST. |
 | `POST` with another content type, or none | 415, with the error `Unsupported Content-Type: <type>. Send application/json or application/graphql`. Without a `Content-Type` header, `<type>` is `null`. |
@@ -862,8 +862,8 @@ document they are in, and the type resolvers need it to name the entity type.
 | `PersistenceFetcher` | `readDocument(tx, snapshot, namespace, entity, id)` | yes |
 | `PersistenceLinkFetcher` | `readDocument`, with the entity type and the id taken from the link by the pattern `/(?<type>TARGET)/(?<id>.*)`. A field that is not there or holds no text, a link that does not match and a document that does not exist give `null` | yes |
 | `PersistenceLinksFetcher` | `readDocument` for each link that matches `/(?<type>TARGET)/(?<id>.*)`, with the entity type the link names. A field that is not there or is not a list gives `null`. An item that is not a text, a link that does not match and a document that does not exist are left out | yes |
-| `PersistenceRootConnectionFetcher` | `readDocuments(tx, snapshot, namespace, entity, range)`, then `hasPrevious` and `hasNext` with the ids of the first and the last edge | yes |
-| `PersistenceLinksConnectionFetcher` | `readTargetDocuments` with a `LinkQuery` of the document, the path of the link field and a target entity type, once for every concrete type of the target (the members of a union, the implementations of an interface), merged with `Flowable.merge` | yes |
+| `PersistenceRootConnectionFetcher` | `readDocuments(tx, snapshot, namespace, entity, range)`, then `hasPrevious` with the lowest id of the page and `hasNext` with the highest | yes |
+| `PersistenceLinksConnectionFetcher` | `readTargetDocuments` with a `LinkQuery` of the document, the path of the link field and a target entity type, once for every concrete type of the target (the members of a union, the implementations of an interface), merged with `Flowable.merge`. With more than one concrete type the merged documents are sorted by id ([order of ids](../glossary.md#order-of-ids), backward for a backward range) and the limit is taken from them. In an embedded object, which has no document key, the links are read from the field of the object instead: those that name a target type, by their ids, inside `after` and `before`, each document read at the snapshot (`embeddedConnection`) | yes |
 | `PersistenceReverseLinksConnectionFetcher` | `readSourceDocuments` with a `LinkQuery` of the document, the `mappedBy` path and the entity type of the nodes | yes |
 | `QueryConnectionFetcher` | `SearchIndex.search(SearchQuery)`, then `readDocument` for every hit at its version, on the threads of the store (`StoreReads.maybe`) | yes |
 
@@ -912,7 +912,20 @@ curl -s http://localhost:9090/graphql -H 'Content-Type: application/graphql' \
 
 `PersistenceRootConnectionFetcher` always asks persistence for `hasPrevious` and `hasNext`. The two link
 connection fetchers ask only when the query selects `pageInfo/hasPreviousPage` or `pageInfo/hasNextPage`, by
-reading one document before the first edge and one after the last. An empty page has both `false`.
+reading one document before the lowest id of the page and one after the highest; for the links to a union, one of
+any member type. An empty page has both `false`.
+
+With `last`, or with `before` and no `after` (with or without `first`), the range is backward (`Range`): the
+documents are read from the largest id down, and the edges of the page come in that order, the largest id first.
+`hasPreviousPage` and `hasNextPage` still mean ids below and above the page (`ConnectionFetcher.lowest` and
+`highest`). With the documents of the table above, `Person(last: 2)` gave `per`, `ola` with `hasNextPage` `false`
+and `hasPreviousPage` `true`, and `Person(first: 2, before: "per")` gave `ola`, `kari`, both flags `true`.
+
+A link to a document that does not exist at the snapshot takes no place on a page of links: the page is filled with
+the next. With `friends` of a person that links to `/Person/aghost`, which no document has, and to `/Person/kari`,
+`friends(first: 1)` gave `kari`. `ConnectionPagesTest` holds the pages of every connection: of an entity type, of
+links (also to a union, and in an embedded object) and of reverse links, forward and backward, with their
+`pageInfo`.
 
 A reverse link reads the documents that hold the link, at the snapshot:
 
@@ -1129,22 +1142,22 @@ The tests are in `linked-data-store-core/src/test/java/io/descoped/lds/graphql`.
 | `schemas/DateTimeScalarTest` | The fraction of a second out, the values in. |
 | `directives/DirectivesTest`, `schemas/visitors/QueryVisitorsTest` | The definitions of the directives, the fields of `Query`. |
 | `schemas/visitors/AddConnectionVisitorTest`, `schemas/visitors/ReverseLinkBuildingVisitorTest` | Connections and reverse links on small schemas. |
-| `GraphqlHttpHandlerRequestsTest` | Over HTTP, on an Undertow of its own: a query in a GraphQL body, a JSON body with its variables and the operation to run, variables that are `null`, a query whose execution fails (500), another content type (415), another method (405), `OPTIONS` with `GET` twice, a parameter given twice, a GET without a query, variables that are not an object. |
+| `GraphqlHttpHandlerRequestsTest` | Over HTTP, on an Undertow of its own: a query in a GraphQL body, a JSON body with its variables and the operation to run, variables that are `null`, a query whose execution fails (500), another content type (415), another method (405), `OPTIONS` that names each method once, a parameter given twice, the parameters of a GET left in the request as they came, a GET without a query, variables that are not an object. |
 | `GraphqlHttpHandlerTest` | GET with `query`, `variables` and `operationName`; the content types of POST, and 415 for another; a body read as UTF-8 without a charset; the 400 answers to a request that is not a GraphQL request, also a body or `variables` with something after the JSON document; a snapshot that is not a time. |
 | `GraphQLUndertowContextTest` | The rules of the snapshot: from the parameter, the variable or the clock, in UTC, refused when it is not a time. |
 | `fetcher/PersistenceLinkFetcherTest`, `fetcher/PersistenceLinksFetcherTest` | A single link and a list of links that is not paged: a link that is absent, holds no text, names another entity type or leads to no document; a union. |
+| `fetcher/ConnectionPagesTest` | The pages of a connection, on the memory store: of an entity type, of links (to a union in the order of the ids, inside an embedded object, a link to no document taking no place) and of reverse links, forward and backward, with `hasPreviousPage` and `hasNextPage`. |
 | `fetcher/QueryConnectionFetcherTest`, `fetcher/QueryConnectionCursorTest` | The places of the index a range of search asks for, the cursors of a page, the cursor of search. |
 | `GraphQLIntegrationTest` | Queries against LDS in the JVM (`TestServerListener`) with the model `gqlschema/schema.graphql` and the search provider `testSearchIndex`: links to abstract types, a link that is absent or leads nowhere, an id no document has is `null` and the rest of the answer is kept, a field that is `null` is written as one that is not there, a value GraphQL cannot give back is refused when it is written, a plain list of links to a union, a document of a plain list asked for its connections, CORS on `/graphql`, search (a write that asks to be searchable, a word only an older version had, with `history`), linked documents. |
 
 `GraphQLSchemaGoldenTest`, `GraphQLSchemaBuilderTest`, `TypeTraverserTest`, `TypeCollectingVisitorTest`,
 `SchemaElementsTest`, `DateTimeScalarTest`, `DirectivesTest`, `QueryVisitorsTest`, `PersistenceLinkFetcherTest`,
-`PersistenceLinksFetcherTest`, `QueryConnectionFetcherTest`, `GraphQLUndertowContextTest` and
+`PersistenceLinksFetcherTest`, `ConnectionPagesTest`, `QueryConnectionFetcherTest`, `GraphQLUndertowContextTest` and
 `GraphqlHttpHandlerRequestsTest` are JUnit 6 with AssertJ. The others are TestNG.
 
-Not finished: the paging of the fetchers that read persistence has no test that runs.
-`fetcher/PersistenceRootConnectionFetcherTest` is disabled as a class, and `testForwardPagination` and
-`testBackwardPagination`, the only tests of `fetcher/PersistenceLinksConnectionFetcherTest`, are disabled, all
-with `@Ignore` and a note that they hang.
+Not finished: `fetcher/PersistenceRootConnectionFetcherTest` is disabled as a class, and `testForwardPagination`
+and `testBackwardPagination`, the only tests of `fetcher/PersistenceLinksConnectionFetcherTest`, are disabled, all
+with `@Ignore` and a note that they hang. `ConnectionPagesTest` holds the paging of these fetchers.
 
 The command for a single test class has the form
 `./mvnw test -pl linked-data-store-core -Dtest=GraphQLSchemaGoldenTest`. `./mvnw verify -pl linked-data-store-core -am`
@@ -1157,8 +1170,6 @@ Docker.
 
 Not finished: the content type of a POST is matched in the case it is written, and anywhere in the header.
 `APPLICATION/JSON` is answered 415, and `application/jsonx` is read as JSON.
-
-Not finished: the answer to `OPTIONS` has `Allow: GET` twice.
 
 ### In the schema builder
 
@@ -1193,127 +1204,34 @@ stopped`), and the process ends with exit code 1: seen for a link to an interfac
 
 Not finished: a field with `@reverseLink(pagination: false)` gets no fetcher of LDS, so the default fetcher of
 graphql-java reads the field of that name from the document itself, not the documents that link to it. A
-`@reverseLink` field written in the schema file is also a property of the JSON Schema of its entity type
-([the model](core-model.md)): for `back: [Source!]! @reverseLink(mappedBy: "$.link[]", pagination: false)` it is a
-required property of type `object` (`syn-reverse.jsonschema.txt`), so a document written under the model holds an
-object there, which GraphQL cannot give back as the list.
+`@reverseLink` field written in the schema file is not a property of the JSON Schema of its entity type
+(`syn-reverse.jsonschema.txt`), so such a field reads what a document holds under that name, and the model does not
+say what that may be.
 
-Not finished: links in a type without `@domain` (an embedded type) work for a single link only. A list of links there
-fails with `Cannot invoke "io.descoped.lds.api.persistence.DocumentKey.id()" because "key" is null`, because the map of
-the embedded object has no document key. The reverse fields LDS adds for such links are connections of the embedded type
-(`HomeConnection`) and find nothing: the source of a reverse link is the type that holds the link field, and `mappedBy`
-is the path inside that type.
+Not finished: the reverse fields LDS adds for the links in a type without `@domain` (an embedded type) find nothing.
+They are connections of the embedded type: with `Person { home: Home }` and `Home { cars: [Car] @link }`, `Car` gets
+`reversePersonHomeCars` of the type `HomeConnection`, which gave no edges for a car that a home of a person links
+to. The source of a reverse link is the type that holds the link field, and `mappedBy` is the path inside that type.
+The links themselves are read, a single link and a list.
 
 Not finished: what LDS makes of a link in a type without `@domain` follows from the order of the walk, which is
 the order of the names of the types. In a model with `Address { city: City @link }`,
 `Zone { city: City @link }` and the entity type `Person { home: Address zone: Zone }`, `City` got the fields
 `reverseCity` (`Address` is walked before `Person`, so no entity type is among the parents of the field) and
 `reversePersonZoneCity` (`Zone` is met first below `Person`). The path that `PersistenceLinksConnectionFetcher`
-gets for a list of links in such a type is computed in the same way; the expected file
+is given for a list of links in such a type is computed in the same way (the expected file
 `syn-embedded.plain.schema.txt` of `GraphQLSchemaGoldenTest` has `$.reverseZipArea[].edges[][].node.area[]` for
-`Zip.area`.
+`Zip.area`); the fetcher does not use it there, and reads the links from the field of the embedded object.
 
-Not finished: `LinkDirective.getPagination` and `ReverseLinkDirective.getPagination` return the default in both
-branches. Only `DirectivesTest` calls them; the passes read `pagination` with `SchemaElements.value`, so what LDS
-serves does not depend on them. `ReverseLinkDirective.REVERSE_LINK_DIRECTIVE` is not used. `EmptyPersistence` is used by
+Not finished: `LinkDirective.getPagination` and `ReverseLinkDirective.getPagination` (the value given, or the
+default `true`) are called by `DirectivesTest` only; the passes read `pagination` with `SchemaElements.value`.
+`ReverseLinkDirective.REVERSE_LINK_DIRECTIVE` is not used. `EmptyPersistence` is used by
 `GraphQLSchemaBuilderTest` only. `GraphQLContext` has the name of a class of graphql-java.
 
 ### In the fetchers and in search
 
 Not finished: every fetcher but the one of `Search` waits for the store on the thread it is called on
 (`blockingGet`): the worker thread of the request, or a thread of queries below a search.
-
-Not finished: with `last`, or with `before` and no `after` (with or without `first`), the range is backward
-(`Range`), and `PersistenceRootConnectionFetcher` and `PersistenceReverseLinksConnectionFetcher` give the edges with
-the last id first, and `hasNextPage` and `hasPreviousPage` are computed as if the first edge had the lowest id. On
-a backward range the memory provider applies `last` only, so `first` is dropped: `Person(first: 2, before: "per")`
-gave all four ids before `per`, the last first: `ola`, `kari`, `early` and `anne`. The answer to `Person(last: 2)`:
-
-```sh
-curl -s http://localhost:9090/graphql -H 'Content-Type: application/graphql' \
-  -d '{
-    Person(last: 2) {
-      edges {
-        cursor
-      }
-      pageInfo {
-        hasNextPage
-        hasPreviousPage
-      }
-    }
-  }'
-```
-
-```json
-{
-  "data": {
-    "Person": {
-      "edges": [
-        {"cursor": "per"},
-        {"cursor": "ola"}
-      ],
-      "pageInfo": {"hasNextPage": true, "hasPreviousPage": true}
-    }
-  }
-}
-```
-
-Not finished: a connection of links does not page with the memory provider. `after` and `before` are not applied,
-and `pageInfo` is `true` and `true` when there is an edge. Ola has three friends at this time, and `anne` is the
-first:
-
-```sh
-curl -s 'http://localhost:9090/graphql?snapshot=2021-06-01T00:00:00Z' -H 'Content-Type: application/graphql' \
-  -d '{
-    PersonById(id: "ola") {
-      friends(first: 1, after: "anne") {
-        edges {
-          cursor
-        }
-        pageInfo {
-          hasNextPage
-          hasPreviousPage
-        }
-      }
-    }
-  }'
-```
-
-```json
-{
-  "data": {
-    "PersonById": {
-      "friends": {
-        "edges": [
-          {"cursor": "anne"}
-        ],
-        "pageInfo": {"hasNextPage": true, "hasPreviousPage": true}
-      }
-    }
-  }
-}
-```
-
-The memory and PostgreSQL providers answer `readTargetDocuments` through
-`RxJsonPersistenceBridge.readTargetDocuments`, which does not apply `after` and `before`. Neo4j applies them: on the
-stack of the compose file, `friends(first: 1, after: "f-p1")` of a person with the friends `f-p1`, `f-p2` and `f-p3`
-gave `f-p2`. With `last`, Neo4j too gives the last id first, and `hasNextPage` was `true` after the last friend.
-
-Not finished: with the memory and PostgreSQL providers, a connection of links counts the limit in links, not in
-documents. `RxJsonPersistenceBridge.readTargetDocuments` takes `first` or `last` of the linked ids before it reads
-their documents, so a link to a document that does not exist at the snapshot takes a place on the page and gives no
-edge. Of a person whose links are `/Person/aghost` (no such document) and `/Person/kari`, `friends(first: 1)` gave
-no edges, and `friends` without `first` gave `kari`.
-
-Not finished: a connection of links to a union gives wrong pages. `PersistenceLinksConnectionFetcher` gives every
-member type the whole limit, merges, takes the limit again and sorts after that. With the links `fido`, `rex`
-(two `Dog`) and `tom` (a `Cat`), `pets(first: 2)` gave `fido`, `tom` and `pets(last: 2)` gave `rex`, `fido`. The
-two reads for `pageInfo` are made with the name of the union as the entity type, and no link holds that name: with the
-memory provider `hasNextPage` and `hasPreviousPage` were `false` for every page, also for `pets(first: 1)` of
-three.
-
-Not finished: `TestSearchIndex` is in the main code of core and in `provides` of `module-info.java`, but not in
-`META-INF/services` of the main resources. LDS runs on the class path, where it is then not found.
 
 Not finished: `PageInfo` has no `startCursor` and no `endCursor`.
 
