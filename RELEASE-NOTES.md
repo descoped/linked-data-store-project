@@ -9,7 +9,7 @@ cosign by the release workflow of this repository. A client sees nothing new: it
 ### Running it
 
 - **rawdata 3.2.1**, the client of the transaction log. It no longer brings JSpecify, annotations for Kotlin and
-  null checkers, to the programs that use it, so LDS is built without it.
+  null checkers, to the programs that use it, so LDS no longer needs it to build.
 - **No JSpecify in the images**, from any library: graphql-java and the client of Solr bring it too, and the build
   leaves it out. The tests of the images check that no image has it.
 
