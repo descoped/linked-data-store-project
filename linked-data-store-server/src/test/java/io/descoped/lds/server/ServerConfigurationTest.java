@@ -35,7 +35,6 @@ class ServerConfigurationTest {
 
         assertThat(configuration.get("http.port")).isEqualTo("9090"); // core
         assertThat(configuration.get("persistence.provider")).isEqualTo("mem"); // the server, over core
-        assertThat(configuration.get("txlog.config.postgres.migrate-3.1")).isEqualTo("false");
         assertThat(configuration.get("txlog.config.postgres.driver.ssl-mode")).isEmpty();
     }
 
@@ -44,7 +43,6 @@ class ServerConfigurationTest {
         DynamicConfiguration configuration = configuration(Map.of(
                 "LDS_HTTP_PORT", "9000",
                 "LDS_TXLOG_RAWDATA_PROVIDER", "postgres",
-                "LDS_TXLOG_CONFIG_POSTGRES_MIGRATE_3_1", "true",
                 "LDS_TXLOG_CONFIG_POSTGRES_DRIVER_TCP_KEEP_ALIVE", "true",
                 "LDS_TXLOG_CONFIG_POSTGRES_DRIVER_SSL_MODE", "verify-full",
                 "LDS_TXLOG_CONFIG_POSTGRES_DRIVER_SSL_ROOT_CERT", "/lds/certs/root.crt",
@@ -53,7 +51,6 @@ class ServerConfigurationTest {
 
         assertThat(configuration.get("http.port")).isEqualTo("9000");
         assertThat(configuration.get("txlog.rawdata.provider")).isEqualTo("postgres");
-        assertThat(configuration.get("txlog.config.postgres.migrate-3.1")).isEqualTo("true");
         assertThat(configuration.get("txlog.config.postgres.driver.tcp-keep-alive")).isEqualTo("true");
         assertThat(configuration.get("txlog.config.postgres.driver.ssl-mode")).isEqualTo("verify-full");
         assertThat(configuration.get("txlog.config.postgres.driver.ssl-root-cert")).isEqualTo("/lds/certs/root.crt");
