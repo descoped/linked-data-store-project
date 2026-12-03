@@ -14,9 +14,9 @@ import org.testng.annotations.Listeners;
 import org.testng.annotations.Test;
 
 import javax.inject.Inject;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.concurrent.TimeUnit;
 
 import static io.descoped.lds.core.utils.FileAndClasspathReaderUtils.readFileOrClasspathResource;
 import static org.testng.Assert.assertEquals;
@@ -61,31 +61,31 @@ public class ReplayTxLogTest {
 
         try (RawdataConsumer consumer = rawdataClient.consumer(txLogTopic)) {
 
-            RawdataMessage m1 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m1 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m1), "provisionagreement/2a41c");
             assertEquals(TxLogTools.txEntryToSagaInput(m1).method(), "PUT");
 
-            RawdataMessage m2 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m2 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m2), "provisionagreement/2a41c");
             assertEquals(TxLogTools.txEntryToSagaInput(m2).method(), "PUT");
 
-            RawdataMessage m3 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m3 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m3), "contact/4b2ef");
             assertEquals(TxLogTools.txEntryToSagaInput(m3).method(), "PUT");
 
-            RawdataMessage m4 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m4 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m4), "contact/821aa");
             assertEquals(TxLogTools.txEntryToSagaInput(m4).method(), "PUT");
 
-            RawdataMessage m5 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m5 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m5), "provisionagreement/2a41c");
             assertEquals(TxLogTools.txEntryToSagaInput(m5).method(), "PUT");
 
-            RawdataMessage m6 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m6 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m6), "provisionagreement/2a41c");
             assertEquals(TxLogTools.txEntryToSagaInput(m6).method(), "PUT");
 
-            RawdataMessage m7 = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage m7 = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(m7), "provisionagreement/2a41c");
             assertEquals(TxLogTools.txEntryToSagaInput(m7).method(), "PUT");
         }
@@ -112,7 +112,7 @@ public class ReplayTxLogTest {
 
         TxlogRawdataPool txlogRawdataPool = server.getApplication().getTxlogRawdataPool();
         try (RawdataConsumer consumer = txlogRawdataPool.getClient().consumer(txlogRawdataPool.topicOf(null))) {
-            RawdataMessage message = consumer.receive(0, TimeUnit.MILLISECONDS);
+            RawdataMessage message = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(message), "contact/utc1");
             assertEquals(TxLogTools.txEntryToSagaInput(message).version(), ZonedDateTime.of(2019, 12, 31, 23, 0, 0, 0, ZoneId.of("Etc/UTC")));
             assertEquals(message.position(), "contact/utc1/" + ZonedDateTime.parse("2019-12-31T23:00:00Z").toInstant().toEpochMilli());
@@ -125,7 +125,7 @@ public class ReplayTxLogTest {
         String txLogTopic = txlogRawdataPool.topicOf(null);
         try (RawdataConsumer consumer = rawdataClient.consumer(txLogTopic)) {
             RawdataMessage message;
-            for (int i = 1; (message = consumer.receive(0, TimeUnit.MILLISECONDS)) != null; i++) {
+            for (int i = 1; (message = consumer.receive(Duration.ZERO)) != null; i++) {
                 SagaInput sagaInput = TxLogTools.txEntryToSagaInput(message);
                 log.debug("TxLog Entry # {}:\n{}", i, sagaInput.toPrettyString());
             }
