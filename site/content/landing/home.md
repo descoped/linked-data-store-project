@@ -2,8 +2,8 @@
 title: "Linked Data Store"
 description: >-
   A time machine for JSON documents and the links between them: Linked Data Store keeps every version of every
-  document and reads any instant, over REST and GraphQL. LDS 3.0.1 is released as images on Docker Hub.
-eyebrow: "LDS 3.0.1 is released"
+  document and reads any instant, over REST and GraphQL. LDS 3.0.2 is released as images on Docker Hub.
+eyebrow: "LDS 3.0.2 is released"
 headline: "A time machine for your documents and the links between them"
 subline: >-
   LDS keeps every version of every JSON document you write. Ask for any moment, past, present or future, and your
