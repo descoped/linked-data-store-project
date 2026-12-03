@@ -114,7 +114,7 @@ LDS_TXLOG_CONFIG_POSTGRES_DRIVER_PASSWORD=lds
 LDS_TXLOG_CONFIG_POSTGRES_DRIVER_DATABASE=txlog
 ```
 
-The database must be there, and empty or written by LDS 3.0.2: LDS makes its tables, and with search the table of
+The database must be there, and empty or written by LDS 3.0.2 or 3.0.3: LDS makes its tables, and with search the table of
 the index queue. A database that an earlier LDS wrote its transaction log in is refused at start, after the wait of
 30 seconds, with `PostgreSQL schema 'public' holds topics written by 3.1 ...`; give LDS an empty one.
 `LDS_TXLOG_RAWDATA_PROVIDER=memory` keeps it in memory until LDS stops and needs no other key.
@@ -185,7 +185,7 @@ txlog.config.postgres.driver.password=${db.password}
 
 ```sh
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.2
+  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.3
 ```
 
 `db.host` and `db.password` are now keys of a file, so `-e LDS_DB_HOST=...` can move them. The user `lds` and the

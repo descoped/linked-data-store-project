@@ -11,7 +11,7 @@ description: >
   GraphQL queries lds:query, to run LDS lds:start, to keep it running lds:operate.
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.2
+  lds-version: 3.0.3
 ---
 
 # Reading and writing data in LDS

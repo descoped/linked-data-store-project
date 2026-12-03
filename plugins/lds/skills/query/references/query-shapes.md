@@ -1,7 +1,7 @@
 # Query shapes
 
-Every shape of query the GraphQL API of LDS answers, each with a request that was run on LDS 3.0.2
-(`descoped/lds:3.0.2`) and the answer it gave.
+Every shape of query the GraphQL API of LDS answers, each with a request that was run on LDS 3.0.3
+(`descoped/lds:3.0.3`) and the answer it gave.
 
 ## Contents
 

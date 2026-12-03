@@ -43,7 +43,7 @@ The container exits (exit code `1`) or keeps restarting, and the log has no `Ser
 | `No saga log provider nope (sagalog.provider); there are: [...]` | `sagalog.provider` names no saga log. | One of the two classes the message lists. |
 | `Missing configuration 'postgres.driver.password'`, at once | The transaction log in PostgreSQL without a password. | Set `txlog.config.postgres.driver.password`. |
 | `postgres.driver.port is not a number: abc` | A port that is not a number. Such a value is not tried again: the start ends at once. | Correct it. |
-| `RawdataException: PostgreSQL schema 'public' holds topics written by 3.1 (...)`, after 30 seconds | The database of the transaction log was written by LDS 3.0.1. LDS 3.0.2 starts on empty engines and reads nothing an earlier LDS wrote; the rest of the message names a move that LDS has no setting for. | Give LDS an empty database for its transaction log ([upgrade.md](upgrade.md#from-301-to-302)). |
+| `RawdataException: PostgreSQL schema 'public' holds topics written by 3.1 (...)`, after 30 seconds | The database of the transaction log was written by LDS 3.0.1. LDS from 3.0.2 on starts on empty engines and reads nothing an earlier LDS wrote; the rest of the message names a move that LDS has no setting for. | Give LDS an empty database for its transaction log ([upgrade.md](upgrade.md#from-301-to-302)). |
 
 The full list of messages: [Configuration: When LDS does not
 start](https://lds.descoped.io/docs/user/configuration/#when-lds-does-not-start).

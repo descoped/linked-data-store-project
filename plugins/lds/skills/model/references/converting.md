@@ -4,7 +4,7 @@ Contents: [The rules for every source](#the-rules-for-every-source) · [Types](#
 [Sample JSON](#sample-json) · [CSV](#csv) · [SQL DDL](#sql-ddl) · [OpenAPI](#openapi) ·
 [After converting](#after-converting)
 
-Each example below was converted as shown, read by `descoped/lds:3.0.2`, and its documents written and queried.
+Each example below was converted as shown, read by `descoped/lds:3.0.3`, and its documents written and queried.
 The examples are small and come from different domains; the user's own domain is the normal case.
 
 ## The rules for every source

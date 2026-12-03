@@ -2,7 +2,7 @@
 
 Read this when the user wants the data out of LDS: a file of all customers as they were on a date, a CSV for
 a spreadsheet, a copy before a change. The exporter is `scripts/lds-export.sh` in this skill's directory. Every
-run below was against `descoped/lds:3.0.2`.
+run below was against `descoped/lds:3.0.3`.
 
 ## Why it is a script and not one request
 

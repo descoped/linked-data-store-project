@@ -1,8 +1,8 @@
 # Moving to a newer image
 
-LDS is the image `descoped/lds` on Docker Hub, for linux/amd64 and linux/arm64, in three variants: `3.0.2` (with
-busybox, for looking around), `3.0.2-distroless` (only `java`, for production) and `3.0.2-debug` (with the JDK
-tools). `3.0.2` names one release; `3.0` and `3` move to the newest release of that line, and `latest` to the
+LDS is the image `descoped/lds` on Docker Hub, for linux/amd64 and linux/arm64, in three variants: `3.0.3` (with
+busybox, for looking around), `3.0.3-distroless` (only `java`, for production) and `3.0.3-debug` (with the JDK
+tools). `3.0.3` names one release; `3.0` and `3` move to the newest release of that line, and `latest` to the
 newest release. Read the release notes of the new version before any move (the GitHub releases of
 `descoped/linked-data-store-project`).
 
@@ -11,31 +11,31 @@ newest release. Read the release notes of the new version before any move (the G
 Name the whole version, or the digest, so that what runs does not change by itself when a tag moves:
 
 ```sh
-docker image inspect --format '{{index .RepoDigests 0}}' descoped/lds:3.0.2
+docker image inspect --format '{{index .RepoDigests 0}}' descoped/lds:3.0.3
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  descoped/lds@sha256:ceaf11eb77a1f65600093dfbf74c577781835826df5909e704ab0576617f9f51
+  descoped/lds@sha256:14b11dd37a0ca03fdf4e66fdab5b9cf4ddd9ae2549fff6263ff5d91eb6c8acd6
 ```
 
 ```
-descoped/lds@sha256:ceaf11eb77a1f65600093dfbf74c577781835826df5909e704ab0576617f9f51
+descoped/lds@sha256:14b11dd37a0ca03fdf4e66fdab5b9cf4ddd9ae2549fff6263ff5d91eb6c8acd6
 ```
 
-That digest is the index of both platforms of `3.0.2`; `docker buildx imagetools inspect descoped/lds:3.0.2` lists
+That digest is the index of both platforms of `3.0.3`; `docker buildx imagetools inspect descoped/lds:3.0.3` lists
 the platform images under it. The same commands give the digest of any other version.
 
 ## Check the signature
 
 Every published image is signed with cosign by the release workflow of the repository. The three variants of
-3.0.2 each passed this check:
+3.0.3 each passed this check:
 
 ```sh
 id=https://github.com/descoped/linked-data-store-project/.github/workflows/release.yml@refs/heads/master
-cosign verify descoped/lds:3.0.2 --certificate-identity "$id" \
+cosign verify descoped/lds:3.0.3 --certificate-identity "$id" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ```
-Verification for index.docker.io/descoped/lds:3.0.2 --
+Verification for index.docker.io/descoped/lds:3.0.3 --
 The following checks were performed on each of these signatures:
   - The cosign claims were validated
   - Existence of the claims in the transparency log was verified offline
@@ -59,6 +59,11 @@ What 3.0.1 does with what 3.0.0 stored. The two stores of documents were tried: 
 - **Configuration**: a variable `LDS_...` that sets no key now stops the start, so remove any such variable
   before the move. The compose files of `lds:start` move the port with `SERVER_PORT`, not `LDS_PORT`, and ask
   `/health/ready` for the health of LDS; the image itself has no health check.
+
+## From 3.0.2 to 3.0.3
+
+Nothing to do: 3.0.3 reads what 3.0.2 wrote, with the same configuration, and answers as 3.0.2 does. It has a newer
+client of the transaction log. Stop the container of 3.0.2 and start 3.0.3 on the same engines and settings.
 
 ## From 3.0.1 to 3.0.2
 

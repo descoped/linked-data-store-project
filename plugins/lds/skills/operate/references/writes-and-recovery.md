@@ -142,7 +142,7 @@ docker run -d --name lds-02 --network lds_default -p 127.0.0.1:9091:9090 \
   -e LDS_TXLOG_RAWDATA_PROVIDER=postgres -e LDS_TXLOG_RAWDATA_TOPIC_PREFIX=txlog-02- \
   -e LDS_TXLOG_CONFIG_POSTGRES_DRIVER_HOST=postgres -e LDS_TXLOG_CONFIG_POSTGRES_DRIVER_PASSWORD=lds \
   -e LDS_GRAPHQL_SEARCH_ENABLED=true -e LDS_SEARCH_INDEX_URL=http://solr:8983/solr/lds-index \
-  descoped/lds:3.0.2
+  descoped/lds:3.0.3
 ```
 
 (`lds_default` is the network of the compose project `lds`; the passwords are the development defaults. Five saga

@@ -4,7 +4,7 @@ Contents: [How to use it](#how-to-use-it) · [GraphQL schema](#graphql-schema) �
 [JSON Schema files](#json-schema-files) · [Loading](#loading) ·
 [From a message to the fix](#from-a-message-to-the-fix)
 
-Each row is what `descoped/lds:3.0.2` did when the shape was tried, and the messages are as LDS wrote them. Depth:
+Each row is what `descoped/lds:3.0.3` did when the shape was tried, and the messages are as LDS wrote them. Depth:
 [Shapes that do not work as written](https://lds.descoped.io/docs/user/model/#shapes-that-do-not-work-as-written),
 [Schemas that LDS refuses at start](https://lds.descoped.io/docs/user/model/#schemas-that-lds-refuses-at-start),
 [Files that LDS refuses at start](https://lds.descoped.io/docs/user/model/#files-that-lds-refuses-at-start),

@@ -2,7 +2,7 @@
 
 With JSON Schema files LDS checks every value the schema describes, and has **no GraphQL API, no reverse links and
 no search**: `/graphql` is answered `400 Unsupported namespace: "graphql"`. Use this form when the user asks for it,
-or when strict checking matters more than querying. Everything here was run against `descoped/lds:3.0.2`; the
+or when strict checking matters more than querying. Everything here was run against `descoped/lds:3.0.3`; the
 shapes that break are in [checklist.md](checklist.md). Depth:
 [The model](https://lds.descoped.io/docs/user/model/#a-model-as-json-schema-files).
 

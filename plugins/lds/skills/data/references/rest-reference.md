@@ -1,6 +1,6 @@
-# The REST API of LDS 3.0.2: every address, parameter and answer
+# The REST API of LDS 3.0.3: every address, parameter and answer
 
-Every answer here was seen on `descoped/lds:3.0.2` with the example model (`Person`, `Company`). With the
+Every answer here was seen on `descoped/lds:3.0.3` with the example model (`Person`, `Company`). With the
 user's own model the entity types and fields differ; the rules do not. In the examples `$LDS` is the address of
 LDS (`http://localhost:9090` by default) and `$J` is `Content-Type: application/json`. Depth:
 https://lds.descoped.io/docs/user/rest-api/
@@ -275,7 +275,7 @@ the write fail with 500.
 
 ## Known gaps
 
-These are the "Not finished" points of LDS 3.0.2 that a user of the REST API meets. Say them when they matter.
+These are the "Not finished" points of LDS 3.0.3 that a user of the REST API meets. Say them when they matter.
 
 - One namespace per LDS.
 - The list of an entity type has no ids and no pages; the REST API has no search and no filter by a field.

@@ -1,7 +1,7 @@
 # Diagnostics with the debug image
 
 For a hang, high CPU, growing memory or a slow request. The tools of the JDK are only in the debug image,
-`descoped/lds:3.0.2-debug`: the regular image has no `jcmd` (`exec: "jcmd": executable file not found`), and the
+`descoped/lds:3.0.3-debug`: the regular image has no `jcmd` (`exec: "jcmd": executable file not found`), and the
 distroless image has nothing but `java`. The debug image is the regular one plus these tools, with the same LDS,
 user, port and configuration.
 
@@ -12,7 +12,7 @@ Stop the running one in order first (`docker stop -t 60 <container>`); two LDS o
 instance ids (see [writes-and-recovery.md](writes-and-recovery.md#several-lds-on-one-saga-log)).
 
 ```sh
-docker run -d --name lds-debug -p 127.0.0.1:9090:9090 descoped/lds:3.0.2-debug
+docker run -d --name lds-debug -p 127.0.0.1:9090:9090 descoped/lds:3.0.3-debug
 ```
 
 With the compose file, add the variant in an override file next to it and start the service again:
@@ -21,7 +21,7 @@ With the compose file, add the variant in an override file next to it and start 
 services:
   lds:
     build: !reset null
-    image: descoped/lds:3.0.2-debug
+    image: descoped/lds:3.0.3-debug
 ```
 
 ```sh
@@ -87,7 +87,7 @@ docker run --rm -p 127.0.0.1:9090:9090 -p 127.0.0.1:9010:9010 -p 127.0.0.1:5005:
   -e JDK_JAVA_OPTIONS="-Dcom.sun.management.jmxremote.port=9010 -Dcom.sun.management.jmxremote.rmi.port=9010 \
     -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false \
     -Djava.rmi.server.hostname=127.0.0.1 -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005" \
-  descoped/lds:3.0.2-debug
+  descoped/lds:3.0.3-debug
 ```
 
 The log then starts with `NOTE: Picked up JDK_JAVA_OPTIONS: ...` and `Listening for transport dt_socket at address:
@@ -117,7 +117,7 @@ No key sets the level of the log; it is `INFO`. Give LDS a logback file of your 
 
 ```sh
 docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/logconf:/lds/logconf:ro" \
-  -e JAVA_TOOL_OPTIONS=-Dlogback.configurationFile=/lds/logconf/logback.xml descoped/lds:3.0.2
+  -e JAVA_TOOL_OPTIONS=-Dlogback.configurationFile=/lds/logconf/logback.xml descoped/lds:3.0.3
 ```
 
 A start and a stop then logged `Picked up JAVA_TOOL_OPTIONS: ...` and one line, `ShutdownHook triggered..`. With

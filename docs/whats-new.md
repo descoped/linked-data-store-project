@@ -10,6 +10,16 @@ What each release gives you, told from your side: what you can do, what was fixe
 from the release before. The full notes of each release are on
 [GitHub](https://github.com/descoped/linked-data-store-project/releases).
 
+## 3.0.3
+
+LDS answers as 3.0.2 does. What changed is inside the image: a newer client of the transaction log, and no
+annotation library that LDS does not run with.
+
+### Moving up from 3.0.2
+
+Nothing to do: 3.0.3 reads what 3.0.2 wrote, with the same configuration. Stop 3.0.2 and start 3.0.3 on the same
+engines and settings.
+
 ## 3.0.2
 
 Documents come back as they were written, the model is checked in full, and LDS says at once what is wrong with

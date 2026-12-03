@@ -6,7 +6,7 @@ reads the **snapshot** of one instant: every document in the version valid then,
 search hit followed as of then. This file is the rules of that time in the GraphQL API, and a tour to give the user
 on their own data.
 
-The examples ran on the compose stack, with `descoped/lds:3.0.2` and the example model: the person `ola` has a
+The examples ran on the compose stack, with `descoped/lds:3.0.3` and the example model: the person `ola` has a
 version from 2020 (Ola, Bergen, works at Acme, friend `kari`) and one from 2022 (Ola Nordmann, Oslo, works at
 Globex, friends `anne`, `kari`, `per`); `per` is deleted from 2025; the company `acme` is renamed Acme Corp from
 2024; the company `globex` has a version written now for 2030, Globex Group.

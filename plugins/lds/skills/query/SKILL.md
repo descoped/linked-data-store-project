@@ -11,7 +11,7 @@ description: >
   errors and limits in plain words. Writing data is lds:data; the model is lds:model.
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.2
+  lds-version: 3.0.3
   docs: https://lds.descoped.io/docs/user/graphql-api/
 ---
 
