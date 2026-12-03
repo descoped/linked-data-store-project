@@ -10,6 +10,86 @@ What each release gives you, told from your side: what you can do, what was fixe
 from the release before. The full notes of each release are on
 [GitHub](https://github.com/descoped/linked-data-store-project/releases).
 
+## 3.0.2
+
+Documents come back as they were written, the model is checked in full, and LDS says at once what is wrong with
+its configuration.
+
+### Documents
+
+- **Versions to the microsecond** with the documents in memory or in PostgreSQL, so two writes in one millisecond
+  are two versions.
+- **Every field name comes back as written**, also one with `.`, `[`, `]` or `\` in it, such as `a.b` or `x[3]`, in
+  every store. Each such character counts one byte more toward the limit of a path.
+- **A deletion in `?timeline`** is `{"version": "...", "deleted": true}`, with no document, so it is not mistaken
+  for an empty document.
+- **Removing a part the document does not have** leaves the document as it is: no empty objects are made on the way.
+- **`/source/{source}` answers under a prefix** (`http.prefix`).
+
+[The REST API](user/rest-api.md#read-every-version-timeline) shows the timeline.
+
+### The model
+
+- **A single embedded object is checked** with a model that is a GraphQL schema: `address: Address` must be an
+  `Address`, the links in it are checked, and a path reaches its fields, such as `/ns/Person/ola/address/city`.
+- **More of a GraphQL schema is read as it is written:** a list of an enum is checked item by item, `[Book!] @link`
+  is a list of links, and a list of a union of entity types is a list of links to them.
+- **A JSON Schema file without a `$ref` at its root stops the start**, with a message that names the `$ref` to add.
+  Such a file used to check nothing.
+- **Spaces after the commas** of `specification.schema` are allowed.
+
+[The model](user/model.md#files-that-lds-refuses-at-start) lists what stops the start.
+
+### GraphQL
+
+- **Pages of a list of links** follow `after` and `before` in every store. A link to a document that is not there
+  takes no place in a page, and a link listed twice is one edge.
+- **Pages of links to a union** are in the order of the ids, the same every time.
+- **Backward pages** (`last`, or `before`) answer `hasNextPage` and `hasPreviousPage` rightly.
+- **Links in an embedded object** are followed, and a list of them comes in pages.
+- **With the documents in memory**, a query that follows links backward can no longer stop every read and write,
+  and a link replaced at the same time is not followed.
+
+[The GraphQL API](user/graphql-api.md#a-list-of-links) tells how links are paged.
+
+### Search
+
+- **A version that storage no longer holds**, as after a restore from an earlier backup, is not indexed with the
+  text of an older version.
+- **The index queue in PostgreSQL waits for its database** at start, as long as the transaction log does.
+
+### Running it
+
+- **Configuration that can never work stops the start at once** and names the key: a provider that is not there, a
+  port that is no number, a transaction log in PostgreSQL without a password, a `persistence.fragment.capacity`
+  that is not a whole number above 0. An engine that is not up yet is tried again, and each try logs why it failed.
+- **Spaces are left out** around the entries of the CORS lists and around `postgres.driver.port`.
+- **A stop keeps to its time:** each part of LDS gets the time of the stop and is then interrupted.
+- **Asked to stop while it waits for an engine at start,** LDS stops what it has made and ends with 143.
+- **The transaction log in PostgreSQL has new settings:** TCP keep-alive, the SSL mode and its root certificate, and
+  how long a write waits for its log. [Configuration](user/configuration.md#the-transaction-log-1) lists them.
+- **No `sun.misc.Unsafe` warnings** in the log of the images.
+
+### Moving up from 3.0.1
+
+- **A transaction log in PostgreSQL** written by 3.0.1 is refused at start: LDS tries for
+  `txlog.rawdata.provider.initialization.max-wait-seconds` (30 seconds in the images) and ends. Stop every LDS that
+  writes it, start one LDS once with `LDS_TXLOG_CONFIG_POSTGRES_MIGRATE_3_1=true`, and then start the others.
+  [Running LDS](user/operations.md#a-transaction-log-written-by-an-earlier-lds) tells what the move does.
+- **Documents in PostgreSQL:** a table made by 3.0.1 keeps versions to the millisecond, and PostgreSQL rounds the
+  time of a new version to it, so a read at the time a version was written can miss it. Run once, in the database of
+  the documents: `ALTER TABLE fragment ALTER COLUMN version TYPE timestamp(6) with time zone`.
+- **JSON Schema files:** give each file a `$ref` at its root to the definition of its entity type,
+  `"$ref": "#/$defs/Person"` in `Person.json`.
+- **Clients:** a single embedded object and a list of an enum are checked, so a document written before can be
+  refused when it is written again; a deletion in `?timeline` is `"deleted": true`.
+- **Memory and Neo4j** need nothing.
+
+### Not finished in 3.0.2
+
+- LDS answers for one namespace, and lists over REST are not paged.
+- A failed write is answered 500 without saying whether it will be finished later.
+
 ## 3.0.1
 
 Search that finds what you wrote, writes that never lose a change, and an LDS that says how it is.
