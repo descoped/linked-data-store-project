@@ -1,6 +1,6 @@
 # Configuring LDS in a container
 
-How the image `descoped/lds:3.0.2` is given its configuration, the rules that make a setting work or stop the
+How the image `descoped/lds:3.0.3` is given its configuration, the rules that make a setting work or stop the
 start, and the keys to leave alone in the image. Every key, its default and its meaning:
 https://lds.descoped.io/docs/user/configuration/#the-keys.
 
@@ -27,7 +27,7 @@ The sources, a later one winning over an earlier one:
 | `sagalog.config.connection-pool.max-size` | `LDS_SAGALOG_CONFIG_CONNECTION_POOL_MAX_SIZE` |
 
 ```sh
-docker run -d --name lds -p 127.0.0.1:9090:9090 -e LDS_NAMESPACE_DEFAULT=data descoped/lds:3.0.2
+docker run -d --name lds -p 127.0.0.1:9090:9090 -e LDS_NAMESPACE_DEFAULT=data descoped/lds:3.0.3
 curl -s 'http://localhost:9090/data?schema'
 ```
 
@@ -39,7 +39,7 @@ curl -s 'http://localhost:9090/data?schema'
 
 ```sh
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.2
+  -v "$PWD/application.properties:/lds/conf/application.properties:ro" descoped/lds:3.0.3
 ```
 
 With `namespace.default=data` in the file, `/data?schema` answered as above and `/ns?schema` answered
@@ -92,7 +92,7 @@ Inside the container `localhost` is the container itself. LDS with `LDS_POSTGRES
     -e LDS_POSTGRES_DRIVER_HOST=host.docker.internal \
     -e LDS_POSTGRES_DRIVER_PORT=19115 \
     -e LDS_POSTGRES_DRIVER_PASSWORD=lds \
-    descoped/lds:3.0.2
+    descoped/lds:3.0.3
   ```
 
   On Linux with Docker Engine the name exists only when the container is started with

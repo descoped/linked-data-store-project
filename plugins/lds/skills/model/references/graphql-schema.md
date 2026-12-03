@@ -4,7 +4,7 @@ Contents: [The file](#the-file) · [Names](#names) · [Fields](#fields) · [List
 [Embedded types](#embedded-types) · [Links](#links) · [Reverse links](#reverse-links) ·
 [Descriptions](#descriptions) · [Search](#search) · [A whole example](#a-whole-example)
 
-Every rule here was run against `descoped/lds:3.0.2`. The shapes that break are collected, with their messages, in
+Every rule here was run against `descoped/lds:3.0.3`. The shapes that break are collected, with their messages, in
 [checklist.md](checklist.md). Depth: [The model](https://lds.descoped.io/docs/user/model/#a-model-as-a-graphql-schema).
 
 ## The file

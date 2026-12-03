@@ -8,10 +8,10 @@ data.
 Every document version has a "valid from" time, and a read returns the document as it was at the time asked for.
 Persistence and search are pluggable.
 
-**Status: 3.0.2 is released** as images of the server on Docker Hub,
+**Status: 3.0.3 is released** as images of the server on Docker Hub,
 [`descoped/lds`](https://hub.docker.com/r/descoped/lds), for Linux on amd64 and arm64; see the
-[release notes](RELEASE-NOTES.md#302). This repository was put together in
-November 2026 from the 14 repositories LDS used to live in, with their full history. What 3.0.2 does not have yet
+[release notes](RELEASE-NOTES.md#303). This repository was put together in
+November 2026 from the 14 repositories LDS used to live in, with their full history. What 3.0.3 does not have yet
 is said in the release notes and in the documentation, in paragraphs that start with "Not finished:".
 
 ## Modules
@@ -51,7 +51,7 @@ The quickest way is the image on Docker Hub. As it comes, LDS keeps everything i
 (`linked-data-store-server/schemas/schema.graphql`, a person and a company); it answers on port 9090.
 
 ```sh
-docker run --rm -p 127.0.0.1:9090:9090 descoped/lds:3.0.2
+docker run --rm -p 127.0.0.1:9090:9090 descoped/lds:3.0.3
 ```
 
 From the repository, build first, then start LDS in one of three ways.
@@ -117,8 +117,8 @@ In the image, the model is read from `/lds/schemas` (mount your own there), opti
 `JAVA_TOOL_OPTIONS`, and LDS runs as the user `lds`. The image declares no health check: LDS answers `/ping` and
 `/health/alive` whenever it runs, and `/health/ready` with 200 when it can take writes and 503 when it cannot, under
 `http.prefix` and on its port, and whoever runs it asks there (the compose file asks `/health/ready`). The image is
-published on Docker Hub as `descoped/lds` in three variants: the regular image with a shell (`3.0.2`), one without
-(`3.0.2-distroless`) and one with the tools of the JDK for diagnostics (`3.0.2-debug`).
+published on Docker Hub as `descoped/lds` in three variants: the regular image with a shell (`3.0.3`), one without
+(`3.0.3-distroless`) and one with the tools of the JDK for diagnostics (`3.0.3-debug`).
 
 Search finds a document by every text in it. A text in an object with a `languageCode` and a `languageText` is found
 by the stems of its words in its language (Norwegian bokmål and nynorsk, Swedish, English, German or French), and

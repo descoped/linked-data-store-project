@@ -1,6 +1,6 @@
 # Refused writes: what LDS said, what it means, the fix
 
-Every row was caused on `descoped/lds:3.0.2` with the example model (`Person` has `name` required, `born` a
+Every row was caused on `descoped/lds:3.0.3` with the example model (`Person` has `name` required, `born` a
 date-time, `address` an embedded object with `city` required, `employer` a link to `Company`, `friends` a list of
 links to `Person`).
 Replace the names with those of the user's model. Depth:

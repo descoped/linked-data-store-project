@@ -11,7 +11,7 @@ description: >
   "LDS in production".
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.2
+  lds-version: 3.0.3
 ---
 
 # Operate Linked Data Store

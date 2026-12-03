@@ -2,7 +2,7 @@
 
 Read this when the user has data elsewhere (CSV, JSON, a database export, another system) and wants it in LDS.
 The loader is `scripts/lds-load.sh` in this skill's directory. Every step below was run against
-`descoped/lds:3.0.2`.
+`descoped/lds:3.0.3`.
 
 ## Why each record carries its valid time
 

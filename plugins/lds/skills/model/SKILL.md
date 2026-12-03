@@ -11,7 +11,7 @@ description: >
   start, even when they never say "model" or "schema".
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.2
+  lds-version: 3.0.3
 ---
 
 # Model a domain for LDS
@@ -193,7 +193,7 @@ used as written in every address: `/ns/Member`, not `/ns/member`.
 
 Run the script of this skill on the model folder. Its scripts are in `${CLAUDE_SKILL_DIR}/scripts/`: run them as `sh
 "${CLAUDE_SKILL_DIR}/scripts/<name>"`, from any folder. The references name them `scripts/<name>`, and `<skill dir>`
-there is `${CLAUDE_SKILL_DIR}`. It starts `descoped/lds:3.0.2` in memory in a throwaway container (`lds-model-try`, on
+there is `${CLAUDE_SKILL_DIR}`. It starts `descoped/lds:3.0.3` in memory in a throwaway container (`lds-model-try`, on
 `localhost:9098`), waits until LDS answers or ends, and prints what LDS read, or the reason from its log. It also
 asks every entity type for its list, which catches JSON Schema files that LDS lists and cannot use.
 
@@ -202,7 +202,7 @@ sh "${CLAUDE_SKILL_DIR}/scripts/try-model.sh" model
 ```
 
 ```
-Trying the GraphQL schema (schema.graphql) with descoped/lds:3.0.2 on http://localhost:9098
+Trying the GraphQL schema (schema.graphql) with descoped/lds:3.0.3 on http://localhost:9098
 Managed domains: /Loan /Member
 GET /ns?schema: ["/ns/Loan?schema","/ns/Member?schema"]
 Every entity type answers.
@@ -236,7 +236,7 @@ memory (as it comes) a restart loses every document; say so before restarting th
 
 ```sh
 docker rm -f lds
-docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/model:/lds/schemas:ro" descoped/lds:3.0.2
+docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/model:/lds/schemas:ro" descoped/lds:3.0.3
 ```
 
 - The folder is mounted at `/lds/schemas`. A GraphQL schema there must be named `schema.graphql`, or named in
