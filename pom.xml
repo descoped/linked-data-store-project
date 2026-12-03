@@ -121,9 +121,9 @@
                 <enabled>false</enabled>
             </snapshots>
         </repository>
-        <!-- SNAPSHOTs of the Descoped libraries (rawdata-client), read without credentials. Its id is not the
-             publishing server's (descoped-snapshots): Maven sends a server's credentials to every repository with
-             its id. -->
+        <!-- SNAPSHOTs of the Descoped libraries, for while LDS is built on one (none at a release), read without
+             credentials. Its id is not the publishing server's (descoped-snapshots): Maven sends a server's
+             credentials to every repository with its id. -->
         <repository>
             <id>descoped-snapshots-public</id>
             <url>https://maven.descoped.io/</url>

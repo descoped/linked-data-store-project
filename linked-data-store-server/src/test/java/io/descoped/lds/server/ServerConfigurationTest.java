@@ -3,7 +3,9 @@ package io.descoped.lds.server;
 import io.descoped.config.ConfigurationException;
 import io.descoped.config.DynamicConfiguration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,13 +13,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The configuration of the server as the image is given it: an environment variable that starts with {@code LDS_}
- * sets the key a file has, a system property wins over it, and a variable that sets no key stops the start.
+ * sets the key a file has, a system property wins over it, and a variable that sets no key stops the start. The
+ * files under the working directory are looked for in an empty directory, so a developer's own {@code conf/} or
+ * {@code conf_dev/} in the module does not change what the tests see.
  */
 class ServerConfigurationTest {
 
-    private static DynamicConfiguration configuration(Map<String, String> environment,
-                                                      Map<String, String> systemProperties) {
-        return Server.configuration()
+    @TempDir
+    Path directory;
+
+    private DynamicConfiguration configuration(Map<String, String> environment, Map<String, String> systemProperties) {
+        return Server.configuration(directory)
                 .withEnvironment(environment)
                 .withSystemProperties(systemProperties)
                 .build();
