@@ -2,7 +2,7 @@
 name: start
 description: >-
   Gets Linked Data Store (LDS) running on the user's machine and answering: the released Docker image
-  descoped/lds:3.0.1 in memory to try it, or a compose stack that keeps the data (PostgreSQL alone, or Neo4j,
+  descoped/lds:3.0.2 in memory to try it, or a compose stack that keeps the data (PostgreSQL alone, or Neo4j,
   PostgreSQL and Solr with search); mounts the user's own model; checks that LDS answers; explains why LDS
   refuses to start and fixes it. Use this whenever the user wants to try, install, run, start, restart or set up
   Linked Data Store or LDS, run it with their own model or schema, keep its data between runs, choose PostgreSQL
@@ -11,14 +11,14 @@ description: >-
   LDS", "is LDS running", "LDS won't start".
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.1
+  lds-version: 3.0.2
   docs: https://lds.descoped.io/docs/user/getting-started/
 ---
 
 # Start Linked Data Store
 
 LDS is a server that keeps versioned, linked JSON documents and answers over HTTP: REST for reading and writing,
-GraphQL for asking. It is one process, released as the image `descoped/lds:3.0.1` on Docker Hub. This skill gets
+GraphQL for asking. It is one process, released as the image `descoped/lds:3.0.2` on Docker Hub. This skill gets
 it running and answering. What comes next belongs to the other skills of the plugin: `lds:model` (a model of the
 user's domain), `lds:data` (writing and reading documents), `lds:query` (GraphQL), `lds:operate` (running it for
 real: logs, recovery, backups, upgrades).
@@ -38,7 +38,7 @@ there is `${CLAUDE_SKILL_DIR}`.
    Without Docker, point to Docker Desktop (macOS, Windows) or Docker Engine (Linux); LDS needs nothing else to
    try. `curl` is used to talk to LDS.
 3. **Look for an LDS that runs already** before starting another, so two do not fight over port 9090:
-   `docker ps --filter ancestor=descoped/lds:3.0.1 --format '{{.Names}} {{.Ports}}'`. If one answers, ask whether
+   `docker ps --filter ancestor=descoped/lds:3.0.2 --format '{{.Names}} {{.Ports}}'`. If one answers, ask whether
    to use it.
 4. **Start it** with the command of the chosen set-up below. Run it detached (`-d`, `up -d`), so the shell is free.
 5. **Wait until it answers** with `sh "${CLAUDE_SKILL_DIR}/scripts/wait-for-lds.sh" <url> <container>`. It waits for
@@ -53,7 +53,7 @@ there is `${CLAUDE_SKILL_DIR}`.
 ## Try it: the image, in memory
 
 ```sh
-docker run -d --name lds -p 127.0.0.1:9090:9090 descoped/lds:3.0.1
+docker run -d --name lds -p 127.0.0.1:9090:9090 descoped/lds:3.0.2
 sh "${CLAUDE_SKILL_DIR}/scripts/wait-for-lds.sh" http://localhost:9090 lds
 ```
 
@@ -69,11 +69,8 @@ Using transaction-log provider: discard
 
 As it comes, LDS keeps everything in memory, has an example model (the entity types `Person` and `Company`), and
 answers on port 9090 with the namespace `ns`: a document's address is `/ns/{Entity}/{id}`. It starts in under a
-second. Everything is gone when the container stops, so this is for trying LDS and for tests.
-
-Not finished: the memory store has known faults. A GraphQL query for a reverse link after some deletes stops every
-read and write while `/ping` still answers `200` (see `lds:query`, reverse links). For anything beyond a first try,
-keep the data in PostgreSQL.
+second. Everything is gone when the container stops, so this is for trying LDS and for tests; to keep the data,
+use a compose stack (below).
 
 Publish the port on localhost only, as above, and not as `-p 9090:9090`; Docker takes no name there, so the
 command says `127.0.0.1`. LDS asks no caller who it is: whoever reaches the port can read, write and delete every
@@ -87,7 +84,7 @@ port of the compose files, which publish on localhost only.
 | `curl -s -i http://localhost:9090/ping` | `200`, no body | LDS answers HTTP. No store is asked. `/health/alive` answers the same. |
 | `curl -s http://localhost:9090/health/ready` | `200` or `503`, JSON | Whether every part a write needs answers: the store, the saga log, the transaction log, and with search Solr and the index queue. |
 | `curl -s 'http://localhost:9090/ns?schema'` | `["/ns/Company?schema","/ns/Person?schema"]` | The entity types of the model LDS read. |
-| `docker logs lds` | `... Server started in 305ms..` | The log; the lines that start with `Using` name the stores. |
+| `docker logs lds` | `... Server started in 337ms..` | The log; the lines that start with `Using` name the stores. |
 
 In memory `/health/ready` answered:
 
@@ -95,9 +92,9 @@ In memory `/health/ready` answered:
 {
   "status": "UP",
   "checks": {
-    "persistence": {"status": "UP", "millis": 14},
-    "sagaLog": {"status": "UP", "millis": 3, "logs": 30},
-    "transactionLog": {"status": "UP", "millis": 1, "keepsMessages": false}
+    "persistence": {"status": "UP", "millis": 13},
+    "sagaLog": {"status": "UP", "millis": 2, "logs": 30},
+    "transactionLog": {"status": "UP", "millis": 0, "keepsMessages": false}
   }
 }
 ```
@@ -156,7 +153,7 @@ from source; use it only when the user works on LDS itself (see "Build from sour
 LDS reads its model once, at start, from `/lds/schemas` in the container. Mount a folder of the user's there:
 
 ```sh
-docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/schemas:/lds/schemas:ro" descoped/lds:3.0.1
+docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/schemas:/lds/schemas:ro" descoped/lds:3.0.2
 ```
 
 In a compose file, uncomment the two `volumes` lines under `lds`; `./schemas` is then next to `compose.yaml`.
@@ -215,8 +212,8 @@ port variables moved.
 
 ## Other images
 
-`descoped/lds:3.0.1-distroless` is the same LDS with no shell, and no `wget` for the health check of the compose
-files; `descoped/lds:3.0.1-debug` adds the tools of the JDK. Choosing between them is `lds:operate`'s. Name the whole
+`descoped/lds:3.0.2-distroless` is the same LDS with no shell, and no `wget` for the health check of the compose
+files; `descoped/lds:3.0.2-debug` adds the tools of the JDK. Choosing between them is `lds:operate`'s. Name the whole
 version: `3.0` and `latest` move with new releases.
 
 ## Build from source

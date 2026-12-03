@@ -1,7 +1,7 @@
 # Query shapes
 
-Every shape of query the GraphQL API of LDS answers, each with a request that was run on LDS 3.0.1
-(`descoped/lds:3.0.1`) and the answer it gave.
+Every shape of query the GraphQL API of LDS answers, each with a request that was run on LDS 3.0.2
+(`descoped/lds:3.0.2`) and the answer it gave.
 
 ## Contents
 
@@ -12,6 +12,7 @@ Every shape of query the GraphQL API of LDS answers, each with a request that wa
 - Links
 - Reverse links
 - Unions and plain lists of links
+- Links in an embedded object
 - At a time
 - Search
 - Scalars
@@ -220,6 +221,9 @@ The next page: the cursor of the last edge as `after`, until `hasNextPage` is `f
 | `first: 2` | the first two |
 | `first: 2, after: "kari"` | the first two with an id after `kari` |
 | `after: "anne", before: "per"` | the documents with an id between the two, without the two (`kari`, `ola`) |
+| `last: 2` | the last two (`ola`, `per`), read backwards: see below |
+| `before: "ola"` | the documents with an id before `ola` (`anne`, `kari`), read backwards |
+| `first: 1, before: "per"` | read backwards from `per`: `ola` |
 | `first: 0` | no edges, and `false` for both fields of `pageInfo` |
 | `first: -1` | the error `The page size must not be negative: 'first'=-1`, and `null` for the field |
 | `first: "2"` | refused: `first` is a number |
@@ -229,9 +233,12 @@ The next page: the cursor of the last edge as `after`, until `hasNextPage` is `f
 - `first` has no upper limit. There is no count of the documents, no `startCursor` or `endCursor`, no argument
   to sort another way, and none to choose documents by the value of a field: filter on the client.
 
-Not finished: reading backwards does not work as it should. `Person(last: 2)` gave `per` then `ola`, the last
-id first, and `true` for both fields of `pageInfo`; `Person(before: "ola")` gave `kari` then `anne`. Read forwards
-with `first` and `after`.
+A page read backwards (`last`, or `before` without `after`) has `hasNextPage` and `hasPreviousPage` as a page read
+forwards has them: `Person(last: 2)` gave `false` and `true`, and `Person(before: "ola")` gave `true` and `false`.
+
+Not finished: a page read backwards has its edges with the last id first: `Person(last: 2)` gave `per` then `ola`,
+and `Person(before: "ola")` gave `kari` then `anne`. Turn them around on the client, or read forwards with `first`
+and `after`.
 
 ## Links
 
@@ -279,24 +286,24 @@ A field that holds one link gives the document it points at; ask for its fields,
 }
 ```
 
-- A list of links is a connection, with the arguments of pages. Its edges come in the order of the ids, not in
-  the order of the links in the document.
+- A list of links is a connection, read in pages as a list of documents is, with the same arguments. Its edges
+  come in the order of the ids, not in the order of the links in the document, and a link that is in the list
+  twice gives one edge. `friends(first: 1, after: "anne")` gave `kari`, with `true` for both fields of `pageInfo`,
+  and `friends(last: 1)` gave `per`. A page read backwards has the order of the edges that a list of documents
+  read backwards has.
 - A document without the link field gives `null`, with no error: Anne has no `employer`, and
   `PersonById(id: "anne") { name employer { name } }` gave `{"name": "Anne", "employer": null}`.
 - A link to a document that does not exist at the time of the query (never written, written for later, or
-  deleted) gives `null` for one link, and is left out of a list read in pages: a person with
-  `"employer": "/Company/nosuch"` and `"friends": ["/Person/nosuch", "/Person/anne"]` gave `"employer": null` and
-  the one edge `anne`. LDS does not check links when they are written; this is how a time machine works, not a
-  fault.
+  deleted) gives `null` for one link, and takes no place in a list: a person with
+  `"employer": "/Company/nosuch"` and `"friends": ["/Person/nosuch", "/Person/anne", "/Person/anne"]` gave
+  `"employer": null` and the one edge `anne`, also with `friends(last: 1)`, with `false` for both fields of
+  `pageInfo`. LDS does not check links when they are written; this is how a time machine works, not a fault.
 - A link to one document whose field has `!` in the model cannot give `null`. When its target is not there, the
   document that holds the link is `null` in the answer, with the error `The field at path '/TagById/owner' was
   declared as a non null type, ...`; the rest of the answer is there.
 
-Not finished: with LDS in memory the pages of a list of links are wrong: `friends(first: 1, after: "anne")` gave
-`anne` again, and `pageInfo` says `true` for both fields. Read a list of links whole.
-
-Not finished: a link inside an embedded object works for one link only; a list of links there gives `null` and an
-error, and its reverse link never gives a document.
+A link inside an embedded object is followed as a link of the document is; see [Links in an embedded
+object](#links-in-an-embedded-object).
 
 ## Reverse links
 
@@ -337,14 +344,14 @@ names in the schema LDS made. A reverse link is a connection.
 }
 ```
 
-Ola is not among them now: from 2022 Ola works at Globex. Forward pages work: `employees(first: 1, after:
-"kari")` gave `per` with `hasNextPage` `false`. Reverse links are only in the GraphQL API, and only with a
-GraphQL model.
+Ola is not among them now: from 2022 Ola works at Globex. A reverse link is read in pages as a list of documents
+is: `employees(first: 1, after: "kari")` gave `per` with `hasNextPage` `false`. Reverse links are only in the
+GraphQL API, and only with a GraphQL model.
 
-Not finished: with LDS in memory, a write or a delete at the exact valid time of a version that is there can
-leave the old link followed backwards, and a query for a reverse link after such deletes stopped LDS from
-answering any read or write (nine persons with one employer, each deleted at the time of its version; `/ping`
-still answered); see https://lds.descoped.io/docs/user/graphql-api/#reverse-links.
+A link replaced at the same valid time is not followed backwards: a person written with the employer `c1`, and
+written again at the same `timestamp` with `c2`, was among the `employees` of `c2` only. With LDS in memory, a
+query for a reverse link after nine persons with one employer were each deleted at the time of their version
+answered no edges, and reads and writes went on being answered.
 
 ## Unions and plain lists of links
 
@@ -357,6 +364,13 @@ type Owner @domain {
   pets: [Pet] @link
   cars: [Car] @link(pagination: false)
   animals: [Pet] @link(pagination: false)
+  home: Place
+}
+
+type Place {
+  rooms: Int
+  car: Car @link
+  garage: [Car] @link
 }
 
 type Cat @domain {
@@ -374,9 +388,10 @@ type Car @domain {
 }
 ```
 
-The owner `eva` has `"favourite": "/Cat/tom"`, `"pets": ["/Dog/fido", "/Cat/tom"]`,
-`"cars": ["/Car/a1", "/Car/zz", "/Car/b2"]` and `"animals": ["/Dog/fido", "/Cat/nosuch", "/Cat/tom"]`; `/Car/zz`
-and `/Cat/nosuch` were never written.
+The owner `eva` has `"favourite": "/Cat/tom"`, `"pets": ["/Dog/fido", "/Cat/tom", "/Dog/rex"]`,
+`"cars": ["/Car/a1", "/Car/zz", "/Car/b2"]`, `"animals": ["/Dog/fido", "/Cat/nosuch", "/Cat/tom"]` and
+`"home": {"rooms": 3, "car": "/Car/a1", "garage": ["/Car/c3", "/Car/zz", "/Car/a1", "/Car/b2"]}`; `/Car/zz` and
+`/Cat/nosuch` were never written.
 
 ```graphql
 {
@@ -426,6 +441,10 @@ and `/Cat/nosuch` were never written.
             "node": {"__typename": "Dog", "name": "Fido"}
           },
           {
+            "cursor": "rex",
+            "node": {"__typename": "Dog", "name": "Rex"}
+          },
+          {
             "cursor": "tom",
             "node": {"__typename": "Cat", "name": "Tom"}
           }
@@ -443,9 +462,57 @@ and `/Cat/nosuch` were never written.
   with `... on`. Every entity type of the union gets the reverse link (`DogById(id: "fido") {
   reverseOwnerPets { edges { node { name } } } }` gave Eva).
 
-Not finished: the pages of a list of links to a union are wrong and can differ from one request to the next
-(`pets(first: 1, after: "fido")` gave `fido` once and `tom` twice, and `pets(first: 1)` said `false` for
-`hasNextPage`); read it without arguments, or as a plain list.
+- A list of links to a union is read in pages as any list of links is, the documents of every entity type of the
+  union together in the order of their ids, the same in every request: `pets(first: 2)` gave `fido` and `rex`,
+  with `hasNextPage` `true`, and `pets(first: 1, after: "rex")` gave `tom`.
+
+## Links in an embedded object
+
+A link in an embedded object (a field with `@link` in a type without `@domain`) is followed as a link of the
+document is. With the model above:
+
+```graphql
+{
+  OwnerById(id: "eva") {
+    home {
+      rooms
+      car { plate }
+      garage {
+        edges { cursor }
+        pageInfo { hasNextPage hasPreviousPage }
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "OwnerById": {
+      "home": {
+        "rooms": 3,
+        "car": {"plate": "A1"},
+        "garage": {
+          "edges": [
+            {"cursor": "a1"},
+            {"cursor": "b2"},
+            {"cursor": "c3"}
+          ],
+          "pageInfo": {"hasNextPage": false, "hasPreviousPage": false}
+        }
+      }
+    }
+  }
+}
+```
+
+A list of links there is a connection with the arguments of pages, in the order of the ids, and a link to a
+document that is not there (`/Car/zz`) is left out: `garage(first: 1, after: "a1")` gave `b2`.
+
+Not finished: the reverse link of a link in an embedded object never gives a document. Its name holds the field of
+the embedded object too: `CarById(id: "a1") { reverseOwnerHomeCar { edges { cursor } } }` gave no edges, and
+`reverseOwnerHomeGarage` the same.
 
 ## At a time
 
@@ -573,7 +640,8 @@ text. Without `history` a document comes once.
 A `DateTime` is not turned into UTC; the fraction of a second loses its zeros at the end (`.120` comes out as
 `.12`; the REST API gives `.120`) and `+00:00` comes out as `Z`. `Long` is a whole number of 64 bits
 (`9223372036854775807` came back as written), `Int` one of 32 bits. A value that does not fit the type of its
-field is refused when it is written (`lds:data`), so a query gives back what was written.
+field is refused when it is written (`lds:data`), also in an embedded object (`"rooms": "many"` in `home` was
+refused with `[$.home.rooms: string found, integer expected]`), so a query gives back what was written.
 
 ## Errors and limits
 

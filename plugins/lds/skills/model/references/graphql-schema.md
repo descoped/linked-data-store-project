@@ -4,7 +4,7 @@ Contents: [The file](#the-file) · [Names](#names) · [Fields](#fields) · [List
 [Embedded types](#embedded-types) · [Links](#links) · [Reverse links](#reverse-links) ·
 [Descriptions](#descriptions) · [Search](#search) · [A whole example](#a-whole-example)
 
-Every rule here was run against `descoped/lds:3.0.1`. The shapes that break are collected, with their messages, in
+Every rule here was run against `descoped/lds:3.0.2`. The shapes that break are collected, with their messages, in
 [checklist.md](checklist.md). Depth: [The model](https://lds.descoped.io/docs/user/model/#a-model-as-a-graphql-schema).
 
 ## The file
@@ -35,8 +35,8 @@ scalar DateTime
 - Do not name a type `PageInfo`, `SearchResult` or `TypeFilters`, or anything ending in `Connection`, or an entity
   type's name followed by `Edge`: LDS makes types of these names for GraphQL. Such a model ends at start, or, with
   `PageInfo`, starts and gives pages without `hasNextPage`.
-- Field names: letters, digits and `_`, not starting with a digit or `__`. No dots and no `[n]` at the end: such
-  names do not come back from LDS as written. Do not start one with `_link_property_`, the name LDS uses for links.
+- Field names: letters, digits and `_`, not starting with a digit or `__`, as GraphQL writes names. Do not start one
+  with `_link_property_`, the name LDS uses for links.
 - Keep field names as the user's data has them (`favouriteGenres`, `postal_code`); a document must use exactly
   these names.
 
@@ -56,12 +56,12 @@ scalar DateTime
 | `ID` | a text or a number | no | |
 | `[String]`, `[Int]`, `[Date]`, other scalar lists | an array | yes, each item by its type | One list type per type: see [Lists](#lists). |
 | a list of an embedded type: `[Address]` | an array of objects | yes, each by its fields | |
-| a single embedded type: `address: Address` | an object | no | Not checked at all; see [Embedded types](#embedded-types). |
+| a single embedded type: `address: Address` | an object | yes, by its fields | See [Embedded types](#embedded-types). |
 | an entity type with `@link` | a link | yes | See [Links](#links). |
 
 A value that does not fit is refused with `400 Schema validation error: [...]`, each fault as its place and what is
-wrong: `$.counts[1]: string found, integer expected`. What is not checked (an `ID`, a single embedded object, the
-fields listed in [checklist.md](checklist.md)) is stored as it comes, and a wrong value is found only when GraphQL
+wrong: `$.counts[1]: string found, integer expected`. What is not checked (an `ID`, the fields listed in
+[checklist.md](checklist.md)) is stored as it comes, and a wrong value is found only when GraphQL
 reads it and answers it with `null` and an error. Tell the user which of their fields are not checked, and that the
 program that writes must get them right; JSON Schema files check them too ([json-schema.md](json-schema.md)).
 
@@ -98,8 +98,9 @@ type Book @domain {
 make the values an embedded type with one field. The same holds for any other list type used twice in one type
 (two `[Int]`).
 
-A list of lists, `[[String]]`, must be an array; its items are not checked. Lists of links are not touched by this
-rule: a type can have any number of `[X] @link` fields.
+A list of lists, `[[String]]`, does not work: it is read as a list of texts, so `[["a"]]` is refused, and GraphQL
+cannot give back what was written. Lists of links are not touched by this rule: a type can have any number of
+`[X] @link` fields.
 
 ## Enums
 
@@ -115,8 +116,8 @@ enum MemberStatus {
 - One field per enum in a type. With `earlier: State` and `state: State`, only the first by name is checked and the
   other takes any value. For a second field, declare a second enum with the same names
   (`enum PreviousState { ... }`); both are then checked.
-- A list of an enum (`states: [State]`) must be an array, and its items are not checked: `["Z", 7]` is written,
-  and GraphQL answers such an item with `null` and an error. Tell the user.
+- A list of an enum (`states: [State]`) is checked item by item: `["Z"]` is refused with
+  `$.states[0]: does not have a value in the enumeration ["DRAFT", "PUBLISHED"]`.
 - The names are written in documents as they are in the enum, case and all (`"ACTIVE"`, or `"active"` when the
   enum says `active`).
 
@@ -126,10 +127,11 @@ A type without `@domain` is embedded: its values are objects inside the document
 own, written and read with the document.
 
 - **A list of an embedded type** (`addresses: [Address]`) is checked: each object by the fields of the type, with
-  `!` and all. Use a list when the part must be checked, even when there is usually one.
-- **A single embedded field** (`address: Address`) is not checked at all, in a GraphQL schema: `"address": 7` is
-  written. It is read whole at `/ns/Publisher/ace/address`, but no field under it can be addressed
-  (`/ns/Publisher/ace/address/city` is answered `400 Not a valid path element: "city"`).
+  `!` and all.
+- **A single embedded field** (`address: Address`) is checked the same way: `"address": 7` is refused with
+  `$.address: integer found, object expected`, an address without its required city with
+  `$.address: required property 'city' not found`. Its fields are parts of the document:
+  `/ns/Publisher/ace/address/city` reads and writes the city.
 - **Two lists of one embedded type in one type** (`chapters: [Chapter]` and `appendices: [Chapter]`): only the first
   by name is checked. Give the second a type of its own (`appendices: [Appendix]`).
 - **An embedded type may not hold itself**, also not through a list (`type Branch { branches: [Branch] }`): LDS ends
@@ -161,16 +163,16 @@ union RightsHolder = Author | Publisher
   not that the document is there.
 - Write `@link` on every field whose type is an entity type or a union of entity types. Without it the field is still
   read as a link for checking, but it gets no reverse link.
-- Write a list of links as `[X] @link` or `[X]! @link`, never `[X!]` or `[X!]!`: when `X` has a link of its own, such
-  a field is no longer a list of links and every array is refused.
+- A list of links may be written `[X] @link`, `[X]! @link`, `[X!] @link` or `[X!]! @link`; each is a list of links,
+  and `!` after the `]` makes the field required.
 - `!` on a single link (`member: Member! @link`) is fine: the link must be there.
 - A type may link to itself (`friends: [Person] @link`, `parent: Category @link`).
 - A field may have any number of links to one entity type (`author` and `illustrator`, both `Person @link`).
 - Do not write `@link` on a field whose type is an embedded type: it then wants a text `/Cover/x` that points at
   nothing.
 - Do not link to an interface (`friends: [Named] @link`): LDS ends at start. Link to a union of the entity types.
-- A link inside an embedded type works forward in GraphQL. In a list of embedded objects it is not checked on write,
-  and its reverse link was answered empty.
+- A link inside an embedded type works forward in GraphQL, and its reverse link was answered empty. In a single
+  embedded object it is checked on write; in a list of embedded objects it is not.
 - `pagination: false` makes a list of links a plain list in GraphQL, without pages (`lds:query`).
 
 ## Reverse links
@@ -184,7 +186,8 @@ one, at the time of the query. It is not stored and not in REST.
 - Pick a name the target entity type does not have as a field. LDS does not check it: `reverseName: "name"` on a
   link to `Publisher` hides the publisher's own `name` in GraphQL.
 - Two links to different entity types may share a reverse name (`books` on `Author` and on `Publisher`).
-- Do not write `@reverseLink` in a model: LDS adds it, and a model that declares and uses it ends at start.
+- Do not write `@reverseLink` in a model: LDS adds it itself. A model that declares it and writes
+  `@reverseLink(mappedBy: "author")` on a field ends at start; use `reverseName`.
 
 ## Descriptions
 
@@ -328,8 +331,8 @@ scalar Date
 scalar DateTime
 ```
 
-`Publisher.address` is a single embedded object and is not checked; `Member.addresses` is a list and is. Members and
-loans are kept out of search. Documents that fit, written in this order (any order works, since links are not
+`Publisher.address` is a single embedded object and `Member.addresses` a list of them; both are checked. Members
+and loans are kept out of search. Documents that fit, written in this order (any order works, since links are not
 checked for existence):
 
 ```sh
@@ -398,3 +401,6 @@ HTTP/1.1 400 Bad Request
 Schema validation error: [$.pages: string found, integer expected, $.published: does not match the date pattern
 must be a valid RFC 3339 full-date]
 ```
+
+A publisher whose address has no city was answered `400` with
+`Schema validation error: [$.address: required property 'city' not found]`.

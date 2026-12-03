@@ -1,7 +1,8 @@
 # Refused writes: what LDS said, what it means, the fix
 
-Every row was caused on `descoped/lds:3.0.1` with the example model (`Person` has `name` required, `born` a
-date-time, `address` an embedded object, `employer` a link to `Company`, `friends` a list of links to `Person`).
+Every row was caused on `descoped/lds:3.0.2` with the example model (`Person` has `name` required, `born` a
+date-time, `address` an embedded object with `city` required, `employer` a link to `Company`, `friends` a list of
+links to `Person`).
 Replace the names with those of the user's model. Depth:
 https://lds.descoped.io/docs/user/model/#what-lds-checks-when-a-document-is-written
 
@@ -34,10 +35,14 @@ names the entity types the field may link to.
 | `[$: required property 'name' not found]` | Every `Person` must have a `name` | Add the field; if the data truly lacks it, the model must change (`lds:model`) |
 | `[$: array found, object expected]` | The body was a list; a document is one JSON object | Send each item as its own document, at its own id |
 | `[$.born: does not match the date-time pattern must be a valid RFC 3339 date-time]` | A date-time needs a date, `T`, a time with seconds, and `Z` or an offset. `yesterday`, `2026-11-20` and `2026-11-20T10:00:00` are refused | Send `2026-11-20T10:00:00Z` (or `...+01:00`) |
+| `[$.address: string found, object expected]` | `address` is an embedded object, and a text was sent | Send `{"city": "Oslo"}` |
+| `[$.address: required property 'city' not found]` | The embedded object lacks a field its type requires | Add `city` to the object |
+| `[$.address.city: integer found, string expected]` | A field inside the embedded object has the wrong kind of value; also from `PUT /ns/Person/ola/address/city` with `7` | Send a text |
 | `[$.friends: string found, array expected]` | `friends` holds a list of links, and one text was sent | Send `["/Person/ola"]` |
 | `Not a valid link. Navigation: employer: "acme"` | A link is the text `/Entity/id`; `acme` lacks `/Company/` | Send `"/Company/acme"`. Also refused: `""`, `/ns/Company/acme` (no namespace in a link), `/Company/a/b` |
 | `Not a valid link. Navigation: friends: "Person/kari"` | One item of the list of links lacks the leading `/` | Send `"/Person/kari"` |
 | `Illegal linked-domain: "Person". Navigation: employer: "/Person/ola"` | `employer` may only point at a `Company` | Point it at an entity type the model allows, or change the model (`lds:model`) |
+| `The path of a value is at most 1024 bytes in UTF-8: $.ffff...` | The names of the fields down to a value are too long together: `$`, then `.` and each name. A `.`, `[`, `]` or `\` in a name counts one byte more | Shorter field names, or less deep nesting |
 | `Payload was empty!` | The body was empty, or only spaces | Send the whole document as the body |
 | `The body cannot be read at line 1, column 12: Unexpected end-of-input: expected close marker for Object. Send the body as JSON, with Content-Type: application/json` | The body is not JSON: here a `}` is missing at the end | Check it with `jq . file.json`; send one JSON value |
 | `The body cannot be read at line 1, column 14: Unrecognized token 'x': ...` | Something comes after the JSON value | Send one JSON value and nothing after it |
@@ -67,7 +72,7 @@ written later or may have existed earlier. Do not "fix" such links.
 | `Unsupported namespace: "other"` | This LDS serves one namespace, and the address named another | Use the namespace of this LDS (`ns` unless configured) |
 | `Not a managed resource name: "person"` | No entity type of that name; names are case-sensitive | Use the name as in `GET /ns?schema` (`Person`) |
 | `Not a valid path element: "nosuch"` | No such field at that place in the model | Check the field name in `GET /ns/Person?schema` |
-| `Not a valid path element: "city"` on `/ns/Person/ola/address/city` | With a GraphQL schema as model a path stops at an embedded object | Write the whole part: `PUT /ns/Person/ola/address` with `{"street": "...", "city": "..."}` |
+| `Not a valid path element: "languageText"` on `/ns/Company/big/about/languageText` | A path stops at a list: it cannot go into the items | Write the whole list: `PUT /ns/Company/big/about` |
 | `Unsupported managed resource method: PATCH` (also `embedded`, `reference`) | LDS has no `PATCH`; a write is always of the whole document or of one whole part | `PUT` the whole document, or `PUT` the part |
 | `Reference resource does not support link to managed-domain "Person". Must be one of: [Company]` | The link address names an entity type the field may not point at | Use one from the list |
 | `Reference resource path-element: "employer" must be part of pattern ending like: ...` | The link address lacks the target id | `/ns/Person/kari/employer/Company/acme` |
@@ -95,6 +100,7 @@ are what the log said for each.
 | Cause | Log says | Fix |
 |---|---|---|
 | The address names an embedded type, not an entity type (`/ns/Address/a1`) | `No JSON Schema for the entity Address` | Embedded objects are written inside their document |
+| The document holds a whole number above 18446744073709551615 (`123456789012345678901234567890`) | `MessagePack integers range from -2^63 to 2^64-1, got ...` | Send such a number as a text; nothing was written |
 | The saga of the write failed (an engine away, a stop) | `Observed Saga failure during execution` | Send the same request again; see `lds:operate` |
 | The write waited 10 seconds for its turn | | Send fewer writes at one time, then send it again |
 
@@ -107,7 +113,8 @@ saga again. A request with a `timestamp` can be sent again safely: it writes the
 - A field written as `null` is left out of the document: `{"name": "A", "employer": null}` is written as
   `{"name": "A"}`. A `null` in a required field counts as missing.
 - A link to a document that does not exist is stored (by design).
-- With a GraphQL schema as model, a single embedded object is not checked: `"address": 7` is accepted.
+- The links inside the items of a list of embedded objects are not checked.
+- Removing a part is not checked against the model: `DELETE /ns/Person/r/name` removes a required field.
 - A `source` other than letters, digits, `_`, `.`, `-` is accepted with the image as it comes; it fails with
   500 only when the transaction log is kept per source.
 - `sync=false` does not skip the check: an invalid document is still answered 400.

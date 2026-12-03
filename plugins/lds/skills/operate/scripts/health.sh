@@ -72,8 +72,11 @@ else
   echo "no line 'Server started' in the log: LDS has not started"
 fi
 echo "$log" | grep -E '^Exception in thread "main"' | tail -n 1 | cut -c1-400
-# a second try or more: LDS waited for an engine at start
+# a second try or more: LDS waited for an engine at start; each try that failed logs why
 echo "$log" | grep -E 'initialization attempt # ([2-9]|[1-9][0-9]+)$' | tail -n 3 | sed -E "$message"
+echo "$log" | grep -E 'could not be made, tried again' | tail -n 1 | sed -E "$message" | cut -c1-400
+# told to stop while it waited for an engine at start
+echo "$log" | grep -E 'LDS was asked to end while it started' | tail -n 1 | sed -E "$message" | cut -c1-300
 
 echo
 echo "== Events in the log"
@@ -82,7 +85,8 @@ for pattern in 'UT005071: Undertow request failed' 'Observed Saga failure' 'LDS 
   'The readiness check' 'The search index did not take' 'Recovery of saga succeeded' \
   'Recovery of saga failed' 'moving all entries to dead-saga-log' 'No available saga-logs' \
   'Unable to acquire exclusive lock' 'only one process may write a topic' \
-  'The rebuild of the search index failed' 'ShutdownHook triggered'; do
+  'The rebuild of the search index failed' 'Storage does not have the version' 'ShutdownHook triggered' \
+  'still had work after' 'had not ended' 'did not stop cleanly'; do
   n=$(echo "$log" | grep -c -- "$pattern")
   [ "$n" -gt 0 ] && echo "$n x $pattern" && found=1
 done

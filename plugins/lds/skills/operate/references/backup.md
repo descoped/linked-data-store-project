@@ -60,10 +60,12 @@ docker compose exec -T postgres \
 ```
 
 Restore each with `pg_restore -U lds -d <database>` into an empty database, LDS stopped. The saga log is in a
-schema named by `sagalog.config.cluster.owner` (`development` in the stack, `lds` when it is not set); the
-transaction log is the tables `rawdata_message`, `rawdata_content` and `rawdata_metadata`, and the index queue the
-table `lds_index_queue`. These databases need to be there before LDS starts:
-LDS makes tables, never databases.
+schema named by `sagalog.config.cluster.owner` (`development` in the stack, `lds` when it is not set). The
+transaction log is in the schema `public` (`txlog.config.postgres.schema`): the tables `rawdata_topic`, the list of
+its topics, and `rawdata_probe`, and three tables for each topic, `rawdata_<n>_message`, `rawdata_<n>_content` and
+`rawdata_<n>_metadata`, where `<n>` is the number of the topic in `rawdata_topic` (`rawdata_1_...` in the stack).
+The index queue is the table `lds_index_queue`. These databases need to be there before LDS starts: LDS makes
+tables, never databases.
 
 ## Documents in Neo4j
 
@@ -81,7 +83,7 @@ docker compose up -d --wait
 ```
 
 ```
-Done: 42 files, 1.241MiB processed in 0.053 seconds.
+Done: 42 files, 1.216MiB processed in 0.053 seconds.
 ... INFO  [o.n.c.d.DumpCommand] Dump completed successfully
 ```
 
@@ -125,7 +127,7 @@ Count what the core holds before and after, on the Solr port of the machine (898
 curl -s 'http://localhost:8983/solr/lds-index/select?q=*:*&rows=0' | jq '.response.numFound'
 ```
 
-In the run the count was 2 at the backup, 3 after one more write, and 2 after the restore.
+In the run the count was 11 at the backup, 12 after one more write, and 11 after the restore.
 
 ## A whole stack at once
 

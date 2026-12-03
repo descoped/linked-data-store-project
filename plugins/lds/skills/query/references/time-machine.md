@@ -1,14 +1,15 @@
 # The time machine
 
 LDS keeps every document through time. A write adds a version, valid from its valid time (the `timestamp` of
-the write) until the next version; a delete adds an empty version, a tombstone. A query reads the **snapshot** of
-one instant: every document in the version valid then, and every link, reverse link and search hit followed as of
-then. This file is the rules of that time in the GraphQL API, and a tour to give the user on their own data.
+the write) until the next version; a delete adds a version that marks the document deleted, a tombstone. A query
+reads the **snapshot** of one instant: every document in the version valid then, and every link, reverse link and
+search hit followed as of then. This file is the rules of that time in the GraphQL API, and a tour to give the user
+on their own data.
 
-The examples ran on the compose stack with the example model: the person `ola` has a version from 2020 (Ola,
-Bergen, works at Acme, friend `kari`) and one from 2022 (Ola Nordmann, Oslo, works at Globex, friends `anne`,
-`kari`, `per`); `per` is deleted from 2025; the company `acme` is renamed Acme Corp from 2024; the company `globex`
-has a version written now for 2030, Globex Group.
+The examples ran on the compose stack, with `descoped/lds:3.0.2` and the example model: the person `ola` has a
+version from 2020 (Ola, Bergen, works at Acme, friend `kari`) and one from 2022 (Ola Nordmann, Oslo, works at
+Globex, friends `anne`, `kari`, `per`); `per` is deleted from 2025; the company `acme` is renamed Acme Corp from
+2024; the company `globex` has a version written now for 2030, Globex Group.
 
 ## The rules of the time
 
@@ -99,7 +100,8 @@ curl "$LDS/ns/Person/ola?timeline"
 ]
 ```
 
-`version` is the valid time in UTC. A tombstone is a version whose `document` is `{}`:
+`version` is the valid time in UTC. A tombstone is a version with `"deleted": true` and no `document`, so it is not
+mistaken for an empty document. Per, deleted from 2025:
 
 ```json
 [
@@ -113,7 +115,7 @@ curl "$LDS/ns/Person/ola?timeline"
   },
   {
     "version": "2025-01-01T00:00Z[Etc/UTC]",
-    "document": {}
+    "deleted": true
   }
 ]
 ```

@@ -1,7 +1,7 @@
 # Clients
 
 A small function that sends one query to LDS, in TypeScript, Python and Java, each with no library beyond what
-the language comes with. Each was run against LDS 3.0.1 (`descoped/lds:3.0.1`) as it is written here (TypeScript
+the language comes with. Each was run against LDS 3.0.2 (`descoped/lds:3.0.2`) as it is written here (TypeScript
 with Node 26, Bun and `tsc --strict`; Python 3.13; Java 27 as a single source file).
 
 To fit them to the user:

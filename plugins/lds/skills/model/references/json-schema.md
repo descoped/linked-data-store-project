@@ -2,7 +2,7 @@
 
 With JSON Schema files LDS checks every value the schema describes, and has **no GraphQL API, no reverse links and
 no search**: `/graphql` is answered `400 Unsupported namespace: "graphql"`. Use this form when the user asks for it,
-or when strict checking matters more than querying. Everything here was run against `descoped/lds:3.0.1`; the
+or when strict checking matters more than querying. Everything here was run against `descoped/lds:3.0.2`; the
 shapes that break are in [checklist.md](checklist.md). Depth:
 [The model](https://lds.descoped.io/docs/user/model/#a-model-as-json-schema-files).
 
@@ -16,7 +16,9 @@ shapes that break are in [checklist.md](checklist.md). Depth:
 ## The form of a file
 
 JSON Schema 2020-12 and nothing earlier. At the root a `$ref` to the definition of the entity type in `$defs`, which
-has the same name as the file. `$schema` may be left out.
+has the same name as the file. `$schema` may be left out; the `$ref` may not: a file without it stops the start with
+`The JSON Schema file schemas/Member.json has no "$ref" at its root. It names the definition of the entity type
+Member: "$ref": "#/$defs/Member"`.
 
 ```json
 {
@@ -57,7 +59,7 @@ has the same name as the file. `$schema` may be left out.
 - An embedded type is a further definition in `$defs` of the same file, used as `{"$ref": "#/$defs/Address"}`. A
   `$ref` must have this form and name a definition of the same file; a `$ref` to another file is refused at start.
   So an embedded type used by two entity types is written in both files, with the same content in each.
-- A single embedded object written with `$ref` is checked, and so are the links in it (unlike a GraphQL schema).
+- A single embedded object written with `$ref` is checked, and so are the links in it, as with a GraphQL schema.
 - What JSON Schema 2020-12 says about a value is checked on write. Tried and working: `type` (one name or a list),
   `required`, `enum`, `minLength`, `minimum`, `pattern`, `format` (`date-time`, `date`, `time`, `email`), `items`,
   `$ref`, `anyOf` and `additionalProperties`.
@@ -99,8 +101,8 @@ the field name, an object whose `properties` name the entity types the field may
 
 ## Paths
 
-With JSON Schema files a path can go into an embedded object: `GET /ns/Publisher/ace/address/city` and a `PUT` of
-it work, where a GraphQL schema stops at `address`. Elements of a list still cannot be addressed. `lds:data` covers
+A path can go into a single embedded object: `GET /ns/Publisher/ace/address/city` and a `PUT` of it work, as with
+a GraphQL schema. Elements of a list cannot be addressed. `lds:data` covers
 parts of a document.
 
 ## From OpenAPI 3.1 or an existing JSON Schema
@@ -113,7 +115,7 @@ run [checklist.md](checklist.md):
 | `definitions` (draft-07 and earlier), `$schema` of an earlier draft | `$defs`, and `$schema` 2020-12 or none |
 | `#/components/schemas/Owner` or `other.json#/...` | a link field with `_link_property_` when `Owner` is an entity type; a copy of the definition in this file's `$defs` when it is an embedded type |
 | `nullable: true` (OpenAPI 3.0) | removed: a field that is `null` is left out; for items of an array that may be `null`, `"type": ["string", "null"]` |
-| the entity at the root (`type`, `properties` at the top) | moved into `$defs`, with a root `$ref` to it |
+| the entity at the root (`type`, `properties` at the top) | moved into `$defs`, with a root `$ref` to it (LDS does not start without one) |
 | `id` property | the id in the address; keep it as a field only when the user wants it in the document |
 | `readOnly`, `example`, `xml`, `discriminator` | removed (unknown words only log a warning, but they say nothing to LDS) |
 

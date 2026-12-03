@@ -2,7 +2,7 @@
 
 Read this when the user wants the data out of LDS: a file of all customers as they were on a date, a CSV for
 a spreadsheet, a copy before a change. The exporter is `scripts/lds-export.sh` in this skill's directory. Every
-run below was against `descoped/lds:3.0.1`.
+run below was against `descoped/lds:3.0.2`.
 
 ## Why it is a script and not one request
 
@@ -63,7 +63,7 @@ empty cell.
 
 ## Speed
 
-One request per document: 657 documents took 18 seconds (memory provider, a laptop). For the documents alone,
+One request per document: 507 documents took 13 seconds (memory provider, a laptop). For the documents alone,
 without ids, one request is enough: `curl -s "$LDS/ns/Person?timestamp=2020-06-01T00:00:00Z" > persons.json`.
 
 ## Limits

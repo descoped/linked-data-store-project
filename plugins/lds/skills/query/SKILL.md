@@ -11,7 +11,7 @@ description: >
   errors and limits in plain words. Writing data is lds:data; the model is lds:model.
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.1
+  lds-version: 3.0.2
   docs: https://lds.descoped.io/docs/user/graphql-api/
 ---
 
@@ -160,8 +160,9 @@ Say these plainly when the user asks for them, and offer what comes closest.
 | another namespace | one namespace per LDS | another LDS |
 | a changed model | the model is read at start | change it and restart LDS (`lds:model`) |
 
-Not finished: reading backwards (`last`, `before` alone) gives the edges in the wrong order and a wrong
-`pageInfo`; read forwards with `first` and `after`.
+Not finished: a page read backwards (`last`, or `before` alone) has the right documents and the right `pageInfo`,
+but its edges come with the last id first, the reverse of a page read forwards. Turn them around on the client, or
+read forwards with `first` and `after`.
 
 ## Errors the user meets most
 

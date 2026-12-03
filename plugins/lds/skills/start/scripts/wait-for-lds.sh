@@ -7,7 +7,7 @@
 #   container  the name of the container of LDS (docker run --name, or <project>-lds-1 in a compose stack);
 #              with it the script stops early when the start fails, and prints what LDS runs with
 #   seconds    how long to wait, default 120 (LDS waits up to 60 s for the store of the documents, and with
-#              Neo4j away it takes about 90 s to give up)
+#              Neo4j away it takes about 70 s to give up)
 #
 # Exit 0: LDS answers /ping with 200 and /health/ready with 200 (UP, or DEGRADED: search is away or behind).
 # Exit 1: it did not; the reason is printed, or the answer of /health/ready when a part a write needs is DOWN.

@@ -2,7 +2,7 @@
 
 Read this when the user has data elsewhere (CSV, JSON, a database export, another system) and wants it in LDS.
 The loader is `scripts/lds-load.sh` in this skill's directory. Every step below was run against
-`descoped/lds:3.0.1`.
+`descoped/lds:3.0.2`.
 
 ## Why each record carries its valid time
 
@@ -23,8 +23,7 @@ when". So the valid time is what a load must get right, for two reasons:
 2. **Map each source record to a document** of an entity type, with the user. Decide:
    - the **id**: a stable key from the source (a customer number, an org number), so the same thing always gets
      the same id. LDS makes no ids. An id has no `/` and no control character, and at most 1024 bytes of UTF-8;
-     `+`, `%`, spaces and letters outside ASCII are fine (the loader encodes them). Avoid field names with a `.`
-     (they come back as nested objects).
+     `+`, `%`, spaces and letters outside ASCII are fine (the loader encodes them).
    - the **valid time** of each record: the date the record took effect ("valid from", "effective date",
      "changed at"). When the source holds only the current state, use one instant for all records, such as the
      date of the extract, and tell the user that history before it is not in LDS. A date alone becomes
@@ -83,7 +82,7 @@ A 201 or 204 means the version is written (a whole-document write waits for its 
 failed or waited too long; the record is in the failed file, and LDS may still complete it later. Sending it
 again is safe.
 
-**Speed.** One loader wrote 500 records in 17 seconds (memory provider, a laptop). For more, split the file
+**Speed.** One loader wrote 500 records in 16 seconds (memory provider, a laptop). For more, split the file
 and run up to four loaders at once: 450 records, 150 documents with three versions each spread over four
 parts, were written in under 5 seconds, every timeline complete. Writes of whole documents do not interfere,
 also not versions of one document: LDS does the writes of one document one at a time. It carries out at most 30

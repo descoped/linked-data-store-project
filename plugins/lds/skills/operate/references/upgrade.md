@@ -1,8 +1,8 @@
 # Moving to a newer image
 
-LDS is the image `descoped/lds` on Docker Hub, for linux/amd64 and linux/arm64, in three variants: `3.0.1` (with
-busybox, for looking around), `3.0.1-distroless` (only `java`, for production) and `3.0.1-debug` (with the JDK
-tools). `3.0.1` names one release; `3.0` and `3` move to the newest release of that line, and `latest` to the
+LDS is the image `descoped/lds` on Docker Hub, for linux/amd64 and linux/arm64, in three variants: `3.0.2` (with
+busybox, for looking around), `3.0.2-distroless` (only `java`, for production) and `3.0.2-debug` (with the JDK
+tools). `3.0.2` names one release; `3.0` and `3` move to the newest release of that line, and `latest` to the
 newest release. Read the release notes of the new version before any move (the GitHub releases of
 `descoped/linked-data-store-project`).
 
@@ -11,31 +11,31 @@ newest release. Read the release notes of the new version before any move (the G
 Name the whole version, or the digest, so that what runs does not change by itself when a tag moves:
 
 ```sh
-docker image inspect --format '{{index .RepoDigests 0}}' descoped/lds:3.0.0
+docker image inspect --format '{{index .RepoDigests 0}}' descoped/lds:3.0.2
 docker run -d --name lds -p 127.0.0.1:9090:9090 \
-  descoped/lds@sha256:0c3b06a05a8f767797f60536dcc97cfdb661d0708d374435788e8b47ce0e9b66
+  descoped/lds@sha256:ceaf11eb77a1f65600093dfbf74c577781835826df5909e704ab0576617f9f51
 ```
 
 ```
-descoped/lds@sha256:0c3b06a05a8f767797f60536dcc97cfdb661d0708d374435788e8b47ce0e9b66
+descoped/lds@sha256:ceaf11eb77a1f65600093dfbf74c577781835826df5909e704ab0576617f9f51
 ```
 
-That digest is the index of both platforms of `3.0.0`; `docker buildx imagetools inspect descoped/lds:3.0.0` lists
+That digest is the index of both platforms of `3.0.2`; `docker buildx imagetools inspect descoped/lds:3.0.2` lists
 the platform images under it. The same commands give the digest of any other version.
 
 ## Check the signature
 
 Every published image is signed with cosign by the release workflow of the repository. The three variants of
-3.0.0 each passed this check:
+3.0.2 each passed this check:
 
 ```sh
 id=https://github.com/descoped/linked-data-store-project/.github/workflows/release.yml@refs/heads/master
-cosign verify descoped/lds:3.0.0 --certificate-identity "$id" \
+cosign verify descoped/lds:3.0.2 --certificate-identity "$id" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ```
-Verification for index.docker.io/descoped/lds:3.0.0 --
+Verification for index.docker.io/descoped/lds:3.0.2 --
 The following checks were performed on each of these signatures:
   - The cosign claims were validated
   - Existence of the claims in the transparency log was verified offline
@@ -59,6 +59,27 @@ What 3.0.1 does with what 3.0.0 stored. The two stores of documents were tried: 
 - **Configuration**: a variable `LDS_...` that sets no key now stops the start, so remove any such variable
   before the move. The compose files of `lds:start` move the port with `SERVER_PORT`, not `LDS_PORT`, and ask
   `/health/ready` for the health of LDS; the image itself has no health check.
+
+## From 3.0.1 to 3.0.2
+
+3.0.2 is a fresh start: it reads nothing an earlier LDS wrote, and moves nothing. Start it on empty engines:
+
+- **Documents**: a new, empty database in PostgreSQL or Neo4j.
+- **Saga log**: a new, empty database. Let 3.0.1 finish its writes first (step 4 below).
+- **Transaction log**: a new, empty database. 3.0.2 does not start on the database of a 3.0.1 transaction log: it
+  tries again for its whole wait (30 seconds) and ends with `RawdataException: PostgreSQL schema 'public' holds
+  topics written by 3.1 (...)`. The rest of that message names a move that LDS has no setting for; give LDS an empty
+  database instead.
+- **Search**: a new, empty Solr core.
+- **JSON Schema files**: each file needs a `$ref` at its root to the definition of its entity type,
+  `"$ref": "#/$defs/Person"` in `Person.json`; without it the start stops and the message names the `$ref` to add
+  (`lds:model`).
+- **Clients**: a single embedded object and a list of an enum are now checked against the model, and a deletion in
+  `?timeline` is `{"version": "...", "deleted": true}`, with no document (`lds:data`).
+
+Nothing in LDS moves the documents of 3.0.1. `lds:data` can export them from the old LDS and load them into the new
+one, as they are at one instant, without their earlier versions. The release notes:
+[What's new in 3.0.2](https://lds.descoped.io/docs/whats-new/#moving-up-from-301).
 
 ## The steps
 

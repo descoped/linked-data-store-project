@@ -11,7 +11,7 @@ description: >
   start, even when they never say "model" or "schema".
 compatibility: LDS 3.0; Claude Code
 metadata:
-  lds-version: 3.0.1
+  lds-version: 3.0.2
 ---
 
 # Model a domain for LDS
@@ -42,8 +42,8 @@ show them the result as a diagram, not as code, before anything else.
    `schema.graphql`, or one `<Entity>.json` for each entity type.
 5. **Check it line by line** against [references/checklist.md](references/checklist.md). Several shapes look right,
    start without a word, and then check nothing or the wrong thing; others stop LDS at start. Fix them before LDS
-   sees the file, and tell the user about any limit that stays (for example that a single embedded object is not
-   checked in a GraphQL schema).
+   sees the file, and tell the user about any limit that stays (for example that a link inside a list of embedded
+   objects is not checked).
 6. **Draw it** as a Mermaid class diagram ([references/diagram.md](references/diagram.md)): a filled diamond for an
    embedded type, an arrow for a link. Show it with a short list of what LDS will refuse and what it will take as it
    comes, and ask the user to confirm or correct. Go back to step 2 for each correction.
@@ -72,8 +72,9 @@ Ask these about each thing the user names, in this order:
   direction comes for free in GraphQL as a **reverse link** (`reverseName`), computed at read time.
 - A many-to-many relation with no data of its own is a list of links on one side (`authors: [Author] @link`). One
   that has data of its own (a loan with dates, a membership with a role) is an entity type with two links.
-- A link inside an embedded object is followed forward in GraphQL, but its reverse link was answered empty, and in a
-  list of embedded objects such a link is not checked on write. When the user needs to ask from the other end
+- A link inside an embedded object is followed forward in GraphQL, but its reverse link was answered empty. In a
+  single embedded object such a link is checked on write; in a list of them it is not. When the user needs to ask
+  from the other end
   ("which orders hold this product"), make the part an entity type or put the link on the entity itself.
 - A field whose type is an entity type is read as a link even without `@link`, so it cannot hold a copy of that
   entity's values. When the document must keep the values as they were (a price at the time of the order), use an
@@ -102,8 +103,8 @@ LDS versions every document on its own: a write adds a version valid from the ti
 |---|---|---|
 | GraphQL API, reverse links, search | yes | no: `/graphql` answers `400 Unsupported namespace: "graphql"` |
 | Text, `true`/`false`, whole numbers (`Int`, `Long`), numbers (`Float`), date-time, date, time of day, enum name | checked | checked |
-| Lists of these, list of embedded objects | checked, each item | checked |
-| A single embedded object | not checked | checked |
+| Lists of these | checked, each item | checked |
+| An embedded object, alone or in a list | checked | checked |
 | A field that is `null` | left out: written and read back as a field that is not there | the same |
 | Limits (shortest text, smallest number, a pattern), no fields beyond the model | cannot be said | checked |
 
@@ -192,7 +193,7 @@ used as written in every address: `/ns/Member`, not `/ns/member`.
 
 Run the script of this skill on the model folder. Its scripts are in `${CLAUDE_SKILL_DIR}/scripts/`: run them as `sh
 "${CLAUDE_SKILL_DIR}/scripts/<name>"`, from any folder. The references name them `scripts/<name>`, and `<skill dir>`
-there is `${CLAUDE_SKILL_DIR}`. It starts `descoped/lds:3.0.1` in memory in a throwaway container (`lds-model-try`, on
+there is `${CLAUDE_SKILL_DIR}`. It starts `descoped/lds:3.0.2` in memory in a throwaway container (`lds-model-try`, on
 `localhost:9098`), waits until LDS answers or ends, and prints what LDS read, or the reason from its log. It also
 asks every entity type for its list, which catches JSON Schema files that LDS lists and cannot use.
 
@@ -201,7 +202,7 @@ sh "${CLAUDE_SKILL_DIR}/scripts/try-model.sh" model
 ```
 
 ```
-Trying the GraphQL schema (schema.graphql) with descoped/lds:3.0.1 on http://localhost:9098
+Trying the GraphQL schema (schema.graphql) with descoped/lds:3.0.2 on http://localhost:9098
 Managed domains: /Loan /Member
 GET /ns?schema: ["/ns/Loan?schema","/ns/Member?schema"]
 Every entity type answers.
@@ -235,7 +236,7 @@ memory (as it comes) a restart loses every document; say so before restarting th
 
 ```sh
 docker rm -f lds
-docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/model:/lds/schemas:ro" descoped/lds:3.0.1
+docker run -d --name lds -p 127.0.0.1:9090:9090 -v "$PWD/model:/lds/schemas:ro" descoped/lds:3.0.2
 ```
 
 - The folder is mounted at `/lds/schemas`. A GraphQL schema there must be named `schema.graphql`, or named in
@@ -253,9 +254,10 @@ curl 'http://localhost:9090/ns?schema'
 curl 'http://localhost:9090/ns/Member?schema'
 ```
 
-The first lists the entity types (`["/ns/Loan?schema", "/ns/Member?schema"]`). The second gives the JSON Schema
+The first lists the entity types (`["/ns/Loan?schema","/ns/Member?schema"]`). The second gives the JSON Schema
 that documents of that entity type are checked with; from a GraphQL schema it is the one LDS made, and a field
-without `"type"` in it is not checked. Read it when LDS takes or refuses a document and the user does not see why.
+with neither `"type"` nor `"$ref"` in it (an `ID`) is not checked. Read it when LDS takes or refuses a document
+and the user does not see why.
 
 ## The references
 

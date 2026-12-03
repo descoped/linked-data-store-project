@@ -61,12 +61,13 @@ with the request, the transaction log step started and ended, the document step 
 stored. At the next start:
 
 ```
-INFO  Starting saga-recovery (instance-local) ...
+INFO  Starting Saga recovery thread pool ...
 INFO  Started recovery of saga with sagaLog: PostgresSagaLogId{schema='development',
-      table='SAGALOG_lds_01_00'} and executionId: 01a1f9f0-97cc-73b6-8c5d-7d0cf461b182
+      table='SAGALOG_lds_01_03'} and executionId: 01a23d7e-d69c-7aff-ad9e-b0ad6a52d643
 INFO  Recovery of saga succeeded, sagaLog: PostgresSagaLogId{schema='development',
-      table='SAGALOG_lds_01_00'}, executionId: 01a1f9f0-97cc-73b6-8c5d-7d0cf461b182
-INFO  Server started in 1507ms..
+      table='SAGALOG_lds_01_03'}, executionId: 01a23d7e-d69c-7aff-ad9e-b0ad6a52d643
+INFO  Starting saga-recovery-trigger ...
+INFO  Server started in 2377ms..
 ```
 
 The document was then there, with the valid time of the first request.
@@ -90,7 +91,7 @@ docker compose exec -T postgres \
 ```
      saga_log      | entries
 -------------------+---------
- SAGALOG_lds_01_04 |       8
+ SAGALOG_lds_01_11 |       6
 (1 row)
 ```
 
@@ -107,8 +108,8 @@ log and the index queue):
 
 | Away | Reads | Writes | `/health/ready` | Back |
 |---|---|---|---|---|
-| Neo4j | `500` (the first after 30 s) | `500` at once, done later | `503`, `persistence` `DOWN` | `200` 7 s after Neo4j started; the failed writes done at the next round |
-| PostgreSQL | work | `500` after 30 s, not done later | `503`, `sagaLog`, `transactionLog`, `indexQueue` `DOWN` | `200` 12 s after PostgreSQL started; the next write works |
+| Neo4j | `500` (the first after 30 s) | `500` at once, done later | `503`, `persistence` `DOWN` | `200` 6 s after Neo4j started; the failed writes done at the next round (45 s after) |
+| PostgreSQL | work | `500` after 30 s, not done later | `503`, `sagaLog`, `transactionLog`, `indexQueue` `DOWN` | `200` 8 s after PostgreSQL started; the next write works |
 | Solr | work, search answers `200` with an error in its body | `201`, wait in the index queue | `200`, `DEGRADED` | the queue sends what waited; search found every write |
 
 ## Several LDS on one saga log
@@ -141,7 +142,7 @@ docker run -d --name lds-02 --network lds_default -p 127.0.0.1:9091:9090 \
   -e LDS_TXLOG_RAWDATA_PROVIDER=postgres -e LDS_TXLOG_RAWDATA_TOPIC_PREFIX=txlog-02- \
   -e LDS_TXLOG_CONFIG_POSTGRES_DRIVER_HOST=postgres -e LDS_TXLOG_CONFIG_POSTGRES_DRIVER_PASSWORD=lds \
   -e LDS_GRAPHQL_SEARCH_ENABLED=true -e LDS_SEARCH_INDEX_URL=http://solr:8983/solr/lds-index \
-  descoped/lds:3.0.1
+  descoped/lds:3.0.2
 ```
 
 (`lds_default` is the network of the compose project `lds`; the passwords are the development defaults. Five saga
@@ -152,7 +153,7 @@ What the cluster does:
 
 - Each LDS completes its own unfinished writes when it starts.
 - At each round each LDS takes over the saga logs of an LDS that is not running: completes their writes and
-  removes their tables. In a run instance `02` completed a write of a killed `01` within 47 seconds.
+  removes their tables. In a run instance `02` completed a write of a killed `01` 32 seconds after the store was back.
 - The saga logs of a running LDS are left alone, and `dead-saga` is never looked at.
 - Each LDS has its own transaction log, so `GET /source/{source}` answers for the writes of the LDS asked.
 - Mind the connections: 64 to 74 for each LDS with the defaults, in a PostgreSQL that takes 100 as it comes.
