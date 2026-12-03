@@ -1,5 +1,46 @@
 # Release notes
 
+## 3.0.3
+
+The fourth release of Linked Data Store 3: the images of the server on Docker Hub, `descoped/lds:3.0.3`, for
+linux/amd64 and linux/arm64, in the same three variants as before (regular, `-distroless`, `-debug`), signed with
+cosign by the release workflow of this repository. A client sees nothing new: it answers as 3.0.2 does.
+
+### Running it
+
+- **rawdata 3.2.1**, the client of the transaction log. It no longer brings JSpecify, annotations for Kotlin and
+  null checkers, to the programs that use it, so LDS no longer needs it to build.
+- **No JSpecify in the images**, from any library: graphql-java and the client of Solr bring it too, and the build
+  leaves it out. The tests of the images check that no image has it.
+
+### From 3.0.2
+
+Nothing to do: 3.0.3 reads what 3.0.2 wrote, with the same configuration.
+
+### Not finished
+
+The same as in 3.0.2:
+
+- LDS answers for one namespace over HTTP, the one in `namespace.default`, and lists over REST are not paged.
+- A failed saga is answered 500 with no body, and the caller cannot tell whether recovery will do the write.
+- Several LDS in one cluster need an instance id each, which nothing derives, and cannot share a topic of the
+  transaction log in PostgreSQL.
+
+### Run it
+
+```sh
+docker run --rm -p 127.0.0.1:9090:9090 descoped/lds:3.0.3
+```
+
+LDS then answers on port 9090, in memory, with an example model. [Getting started](https://lds.descoped.io/docs/user/getting-started/)
+goes on from there. To build it from the source you need JDK 27, and Docker with `docker compose` for the tests:
+
+```sh
+git clone --branch 3.0.3 https://github.com/descoped/linked-data-store-project.git
+cd linked-data-store-project
+./mvnw verify
+```
+
 ## 3.0.2
 
 The third release of Linked Data Store 3: the images of the server on Docker Hub, `descoped/lds:3.0.2`, for
