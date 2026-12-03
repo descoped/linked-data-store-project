@@ -93,7 +93,7 @@ public class ReplayTxLogTest {
 
     private String entityAndId(RawdataMessage m1) {
         String position = m1.position();
-        return position.substring(0, position.length() - 14); // remove the last 14 characters in order to strip away the version/timestamp component
+        return position.substring(0, position.lastIndexOf('/')); // the entity and the id, without the version
     }
 
     /**
@@ -115,7 +115,7 @@ public class ReplayTxLogTest {
             RawdataMessage message = consumer.receive(Duration.ZERO);
             assertEquals(entityAndId(message), "contact/utc1");
             assertEquals(TxLogTools.txEntryToSagaInput(message).version(), ZonedDateTime.of(2019, 12, 31, 23, 0, 0, 0, ZoneId.of("Etc/UTC")));
-            assertEquals(message.position(), "contact/utc1/" + ZonedDateTime.parse("2019-12-31T23:00:00Z").toInstant().toEpochMilli());
+            assertEquals(message.position(), "contact/utc1/2019-12-31T23:00:00.000000Z");
         }
     }
 

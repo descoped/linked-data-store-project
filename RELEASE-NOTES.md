@@ -1,5 +1,103 @@
 # Release notes
 
+## 3.0.2
+
+The third release of Linked Data Store 3: the images of the server on Docker Hub, `descoped/lds:3.0.2`, for
+linux/amd64 and linux/arm64, in the same three variants as before (regular, `-distroless`, `-debug`), signed with
+cosign by the release workflow of this repository. Documents come back as they were written, the model is checked
+in full, and LDS says at once what is wrong with its configuration. What a client sees differently from 3.0.1 is
+said below.
+
+### Documents
+
+- **Versions to the microsecond** with the documents in memory or in PostgreSQL, so two writes in one millisecond
+  are two versions. The position of an entry in the transaction log names its version to the microsecond too
+  (`contact/utc1/2019-12-31T23:00:00.000000Z`).
+- **Every field name comes back as written**, also one with `.`, `[`, `]` or `\` in it, such as `a.b` or `x[3]`, in
+  every store. Each such character counts one byte more toward the limit of a path.
+- **A deletion in `?timeline`** is `{"version": "...", "deleted": true}`, with no document.
+- **Removing a part the document does not have** makes no empty objects on the way.
+- **`/source/{source}` answers under a prefix** (`http.prefix`).
+- PostgreSQL never reports a write as done when one of its statements failed.
+
+### The model
+
+- **A single embedded object is checked** with a model that is a GraphQL schema: `address: Address` must be an
+  `Address`, the links in it are checked, and a path reaches its fields, such as `/ns/Person/ola/address/city`.
+- **More of a GraphQL schema is read as it is written:** a list of an enum is checked item by item, `[Book!] @link`
+  is a list of links, a list of a union of entity types is a list of links to them, `[String!]` in an embedded type
+  no longer stops the start, and a `@reverseLink` field is not a property of the document.
+- **A JSON Schema file without a `$ref` at its root stops the start**, with a message that names the `$ref` to add.
+  Such a file used to check nothing.
+- **Spaces after the commas** of `specification.schema` are allowed, and a GraphQL model can be read from a jar.
+
+### Reads and GraphQL
+
+- **Pages of a list of links** follow `after` and `before` in every store. A link to a document that is not there
+  takes no place in a page, and a link listed twice is one edge.
+- **Pages of links to a union** are in the order of the ids, the same every time.
+- **Backward pages** (`last`, or `before`) answer `hasNextPage` and `hasPreviousPage` rightly, and `first` with
+  `before` keeps its limit.
+- **Links in an embedded object** are followed, and a list of them comes in pages.
+- **With the documents in memory**, a query that follows links backward can no longer stop every read and write.
+- `OPTIONS` on GraphQL names each method once.
+
+### Search
+
+- **A version that storage no longer holds**, as after a restore from an earlier backup, is not indexed with the
+  text of an older version.
+- **The index queue in PostgreSQL waits for its database** at start, as the transaction log does.
+- Links and dates in a single embedded object are not searched as text.
+
+### Running it
+
+- **Configuration that can never work stops the start at once** and names the key: a provider that is not there, a
+  port that is no number, a transaction log in PostgreSQL without a password, a `persistence.fragment.capacity`
+  that is not a whole number above 0. An engine that is not up yet is tried again, and each try logs why it failed.
+- **Spaces are left out** around the entries of the CORS lists and around `postgres.driver.port`.
+- **A stop keeps to its time:** each part of LDS gets the time of the stop and is then interrupted. Asked to stop
+  while it waits for an engine at start, LDS stops what it has made and ends with 143.
+- **The transaction log in PostgreSQL has new settings** in the images: TCP keep-alive, the SSL mode and its root
+  certificate, and how long a write waits for its log.
+- **No `sun.misc.Unsafe` warnings** in the log of the images.
+- rawdata 3.2.0, dynamic-configuration 3.2.0, the PostgreSQL driver 42.7.15.
+
+### From 3.0.1
+
+3.0.2 is a fresh starting point: it starts on empty databases, and reads nothing an earlier LDS has written.
+
+- **Start with empty engines:** a new database for the documents in PostgreSQL or Neo4j, for the saga log and for
+  the transaction log, and a new Solr core. A PostgreSQL database of 3.0.1 holds versions to the millisecond and a
+  transaction log that 3.0.2 refuses; neither is changed or moved.
+- **JSON Schema files:** give each file a `$ref` at its root to the definition of its entity type,
+  `"$ref": "#/$defs/Person"` in `Person.json`.
+- **Clients:** a single embedded object and a list of an enum are checked, and a deletion in `?timeline` is
+  `"deleted": true`.
+
+### Not finished
+
+The large items, each said where it is met in the documentation, in a paragraph that starts with "Not finished:":
+
+- LDS answers for one namespace over HTTP, the one in `namespace.default`, and lists over REST are not paged.
+- A failed saga is answered 500 with no body, and the caller cannot tell whether recovery will do the write.
+- Several LDS in one cluster need an instance id each, which nothing derives, and cannot share a topic of the
+  transaction log in PostgreSQL.
+
+### Run it
+
+```sh
+docker run --rm -p 127.0.0.1:9090:9090 descoped/lds:3.0.2
+```
+
+LDS then answers on port 9090, in memory, with an example model. [Getting started](https://lds.descoped.io/docs/user/getting-started/)
+goes on from there. To build it from the source you need JDK 27, and Docker with `docker compose` for the tests:
+
+```sh
+git clone --branch 3.0.2 https://github.com/descoped/linked-data-store-project.git
+cd linked-data-store-project
+./mvnw verify
+```
+
 ## 3.0.1
 
 The second release of Linked Data Store 3: the images of the server on Docker Hub, `descoped/lds:3.0.1`, for

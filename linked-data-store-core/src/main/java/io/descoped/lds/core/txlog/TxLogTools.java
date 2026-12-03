@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
@@ -22,6 +23,9 @@ public class TxLogTools {
 
     private TxLogTools() {
     }
+
+    private static final DateTimeFormatter POSITION_VERSION =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withZone(ZoneOffset.UTC);
 
     public static RawdataMessage sagaInputToTxEntry(SagaInput sagaInput) {
         ObjectNode meta = mapper.createObjectNode();
@@ -38,7 +42,11 @@ public class TxLogTools {
             meta.put("sourceId", sagaInput.sourceId());
         }
 
-        String uri = String.format("%s/%s/%s", sagaInput.entity(), sagaInput.resourceId(), sagaInput.version().toInstant().toEpochMilli());
+        // the position: the entity, the id and the version in UTC to the microsecond, always six digits, so two versions
+        // of one document within a millisecond have positions of their own, and the positions of a document sort as
+        // its versions do
+        String uri = String.format("%s/%s/%s", sagaInput.entity(), sagaInput.resourceId(),
+                POSITION_VERSION.format(sagaInput.version()));
 
         RawdataMessage.Builder builder = RawdataMessage.builder();
         builder.id(UUID.fromString(sagaInput.txId()))
