@@ -147,6 +147,22 @@ class ServerImageIT {
     }
 
     /**
+     * JSpecify, annotations for Kotlin and null checkers that libraries bring along, is not in the image: not among
+     * the jars LDS runs with, and not a module of its Java runtime. The three images share their jars, and the
+     * runtime of the debug image has only more modules of the JDK.
+     */
+    @Test
+    void jspecifyIsNotInTheImage() throws Exception {
+        ExecResult jars = container.execInContainer("sh", "-c", "ls /lds/lib");
+        ExecResult modules = container.execInContainer("java", "--list-modules");
+
+        assertThat(jars.getExitCode()).isZero();
+        assertThat(jars.getStdout()).contains("linked-data-store-core").doesNotContainIgnoringCase("jspecify");
+        assertThat(modules.getExitCode()).isZero();
+        assertThat(modules.getStdout()).contains("java.base").doesNotContain("org.jspecify");
+    }
+
+    /**
      * The distroless image answers as the regular one does, and has no shell to run.
      */
     @Test

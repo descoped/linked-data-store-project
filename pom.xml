@@ -58,10 +58,8 @@
         <assertj.version>3.27.7</assertj.version>
         <awaitility.version>4.3.0</awaitility.version>
         <jsonassert.version>1.5.3</jsonassert.version>
-        <rawdata-client.version>3.2.0</rawdata-client.version>
-        <!-- Annotations for Kotlin and null checkers that rawdata-client-api requires: for the compiler only
-             (provided), never in the image. LDS runs on the class path, where an annotation that is not there is
-             ignored. -->
+        <rawdata-client.version>3.2.1</rawdata-client.version>
+        <!-- Kept out of the image of the server (see its POM) -->
         <jspecify.version>1.0.1</jspecify.version>
         <java-tuple.version>0.1.0</java-tuple.version>
         <testcontainers.version>2.0.5</testcontainers.version>
