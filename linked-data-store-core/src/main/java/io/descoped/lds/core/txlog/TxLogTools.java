@@ -38,7 +38,9 @@ public class TxLogTools {
             meta.put("sourceId", sagaInput.sourceId());
         }
 
-        String uri = String.format("%s/%s/%s", sagaInput.entity(), sagaInput.resourceId(), sagaInput.version().toInstant().toEpochMilli());
+        // the position: the entity, the id and the version as an instant in UTC with every digit it has, so two
+        // versions of one document within a millisecond have positions of their own
+        String uri = String.format("%s/%s/%s", sagaInput.entity(), sagaInput.resourceId(), sagaInput.version().toInstant());
 
         RawdataMessage.Builder builder = RawdataMessage.builder();
         builder.id(UUID.fromString(sagaInput.txId()))
