@@ -12,7 +12,7 @@ said below.
 
 - **Versions to the microsecond** with the documents in memory or in PostgreSQL, so two writes in one millisecond
   are two versions. The position of an entry in the transaction log names its version to the microsecond too
-  (`contact/utc1/2019-12-31T23:00:00Z`).
+  (`contact/utc1/2019-12-31T23:00:00.000000Z`).
 - **Every field name comes back as written**, also one with `.`, `[`, `]` or `\` in it, such as `a.b` or `x[3]`, in
   every store. Each such character counts one byte more toward the limit of a path.
 - **A deletion in `?timeline`** is `{"version": "...", "deleted": true}`, with no document.

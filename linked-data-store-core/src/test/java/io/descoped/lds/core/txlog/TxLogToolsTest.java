@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,6 +64,27 @@ class TxLogToolsTest {
 
         assertThat(entry.position()).isEqualTo("Person/ola/2026-12-03T19:00:00.000600Z");
         assertThat(TxLogTools.txEntryToSagaInput(entry).version()).isEqualTo(version);
+    }
+
+    /**
+     * The version in a position always has six digits after the second, so the positions of a document sort as its
+     * versions do.
+     */
+    @Test
+    void thePositionsOfADocumentSortAsItsVersions() {
+        ZonedDateTime second = ZonedDateTime.of(2026, 12, 3, 19, 0, 0, 0, ZoneId.of("Etc/UTC"));
+        List<String> positions = Stream.of(second, second.plusNanos(600_000), second.plusNanos(500_000_000),
+                        second.plusSeconds(1))
+                .map(version -> TxLogTools.sagaInputToTxEntry(new SagaInput(RawdataIds.generate(), "PUT", "schema",
+                        new DocumentKey("ns", "Person", "ola", version), null, null,
+                        JsonTools.mapper.createObjectNode())).position())
+                .toList();
+
+        assertThat(positions).isSorted().containsExactly(
+                "Person/ola/2026-12-03T19:00:00.000000Z",
+                "Person/ola/2026-12-03T19:00:00.000600Z",
+                "Person/ola/2026-12-03T19:00:00.500000Z",
+                "Person/ola/2026-12-03T19:00:01.000000Z");
     }
 
     @Test
