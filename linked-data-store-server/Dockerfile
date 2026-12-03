@@ -46,13 +46,18 @@ FROM gcr.io/distroless/base-nossl-debian13:debug@sha256:2548abf86d3e319cdfd0184d
 FROM eclipse-temurin:27-jdk@sha256:f67511a7888677dbc4fb64ee6f17f9237c24d2b110f65a61716a3b516b6b3fa8 AS runtime
 
 COPY target/lib/ /lds/lib/
+# What jdeps needs to resolve the modules of the jars, and LDS does not run with: JSpecify, the annotations that the
+# module of rawdata-client-api requires. This stage is not shipped, so it is in no image.
+COPY target/build-lib/ /lds/build-lib/
 
-# jdeps writes a warning for each package two jars share before the list of modules, its last line. pipefail and
-# the test make a failure of jdeps stop the build with its own message.
+# jdeps writes a warning for each package two jars share before the list of modules, its last line. The list also
+# names a library module the jars require (org.jspecify); jlink is given the modules of the JDK only, so the runtimes
+# hold nothing but the JDK. pipefail and the test make a failure of jdeps stop the build with its own message.
 SHELL ["/bin/bash", "-c"]
 RUN set -o pipefail \
     && modules="$(jdeps --ignore-missing-deps --multi-release 27 --print-module-deps \
-            --module-path /lds/lib --class-path '/lds/lib/*' /lds/lib/*.jar | tail -n 1)" \
+            --module-path /lds/lib:/lds/build-lib --class-path '/lds/lib/*' /lds/lib/*.jar | tail -n 1 \
+            | tr ',' '\n' | grep -E '^(java|jdk)\.' | paste -sd, -)" \
     && echo "jdeps: ${modules}" \
     && [ -n "${modules}" ] \
     && jlink --add-modules "${modules},jdk.charsets,jdk.localedata" \

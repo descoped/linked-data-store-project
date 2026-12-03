@@ -27,8 +27,9 @@
 
     <build>
         <plugins>
-            <!-- The image is made of every jar in target and target/lib. The jars of an earlier build go first,
-                 so that a library or a version that has changed since is not there twice. -->
+            <!-- The image is made of every jar in target and target/lib, and its runtimes of what jdeps finds in
+                 target/lib with target/build-lib. The jars of an earlier build go first, so that a library or a
+                 version that has changed since is not there twice. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-clean-plugin</artifactId>
@@ -47,6 +48,7 @@
                                     <includes>
                                         <include>*.jar</include>
                                         <include>lib/**</include>
+                                        <include>build-lib/**</include>
                                     </includes>
                                 </fileset>
                             </filesets>
@@ -68,6 +70,20 @@
                         <configuration>
                             <includeScope>runtime</includeScope>
                             <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                        </configuration>
+                    </execution>
+                    <!-- What only the build of the image needs, never in it: JSpecify, which jdeps needs to resolve
+                         the module of rawdata-client-api (see jspecify.version in the root POM) -->
+                    <execution>
+                        <id>copy-build-dependencies</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeScope>provided</includeScope>
+                            <includeArtifactIds>jspecify</includeArtifactIds>
+                            <outputDirectory>${project.build.directory}/build-lib</outputDirectory>
                         </configuration>
                     </execution>
                 </executions>
@@ -115,12 +131,32 @@
             <groupId>io.descoped.rawdata</groupId>
             <artifactId>rawdata-client-api</artifactId>
             <version>${rawdata-client.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.jspecify</groupId>
+                    <artifactId>jspecify</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>io.descoped.rawdata</groupId>
             <artifactId>rawdata-client-provider-postgres</artifactId>
             <version>${rawdata-client.version}</version>
             <scope>runtime</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.jspecify</groupId>
+                    <artifactId>jspecify</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- Only for the compiler: the module of rawdata-client-api, which core requires, requires it (see
+             jspecify.version). provided keeps it out of target/lib, and so out of the image. -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>io.descoped.lds</groupId>

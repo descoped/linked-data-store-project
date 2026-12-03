@@ -1,6 +1,8 @@
 # The image is made of the jars Maven has built and the example model, and nothing else.
 *
 !target/lib/
+# Read by jdeps in the stage that links the Java runtimes, and not copied into an image
+!target/build-lib/
 !target/linked-data-store-server-*.jar
 target/linked-data-store-server-*-sources.jar
 target/linked-data-store-server-*-javadoc.jar

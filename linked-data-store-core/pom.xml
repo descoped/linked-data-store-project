@@ -105,12 +105,25 @@
             <groupId>io.descoped.rawdata</groupId>
             <artifactId>rawdata-client-api</artifactId>
             <version>${rawdata-client.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.jspecify</groupId>
+                    <artifactId>jspecify</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>io.descoped.rawdata</groupId>
             <artifactId>rawdata-client-provider-postgres</artifactId>
             <version>${rawdata-client.version}</version>
             <scope>test</scope>
+        </dependency>
+        <!-- Only for the compiler: the module of rawdata-client-api requires it (see jspecify.version) -->
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+            <version>${jspecify.version}</version>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>io.reactivex.rxjava3</groupId>
