@@ -135,9 +135,8 @@ For each module, in reactor order:
    sources give the same bytes.
 6. In the server module and the load test: before the jar is made, the jars of an earlier build are removed
    (`target/*.jar` and `target/lib`); after it, every library the module runs with is copied to `target/lib`
-   (`copy-dependencies`, scope `runtime`), also when the build cache gives the module. The server module also copies
-   JSpecify, which the module of `rawdata-client-api` requires and LDS does not run with, to `target/build-lib`, for
-   `jdeps` when the image is built. In the server module, Failsafe then runs the tests of the image (`*IT`).
+   (`copy-dependencies`, scope `runtime`), also when the build cache gives the module. In the server module,
+   Failsafe then runs the tests of the image (`*IT`).
 7. In the phase `verify`, the Javadoc of the module is checked (`javadoc-no-fork`, see [Javadoc](#javadoc)).
 
 Before these steps, the build cache looks the module up (see [The build cache](#the-build-cache)). When an earlier
@@ -150,7 +149,7 @@ thread for each core: the Neo4j and PostgreSQL providers, the Solr provider and 
 side by side with core. The memory provider, which the tests of core use, is built and tested before core.
 
 What goes out is one jar for each module in its `target` folder, and in `linked-data-store-server/target` the jar
-of the server and the folders `lib` and `build-lib`. The jar and `lib` are what the image is made of; see
+of the server and the folder `lib`. The jar and `lib` are what the image is made of; see
 [the server and its image](server.md). The jar of the server has no `Main-Class`, so LDS is started with the
 class path and the name of the main class (see
 [Running LDS from the module directory](server.md#running-lds-from-the-module-directory)).
