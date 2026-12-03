@@ -30,10 +30,15 @@ export function Mermaid(): null {
       // A timeline (Gantt chart) takes the width of the text column; Mermaid would measure the hidden element it
       // draws in, and draw it narrow
       const width = Math.max(320, ...blocks.map((block) => block.clientWidth - 34))
+      // dagre, the classic look and a box's text wrapped at 200 pixels, which Mermaid 12 no longer takes by default:
+      // the figures as GitHub draws them
       mermaid.initialize({
         startOnLoad: false,
+        layout: 'dagre',
+        look: 'classic',
         theme: isDark() ? 'dark' : 'default',
         securityLevel: 'strict',
+        flowchart: { wrappingWidth: 200 },
         gantt: { useWidth: width },
       })
       for (const block of blocks) {
