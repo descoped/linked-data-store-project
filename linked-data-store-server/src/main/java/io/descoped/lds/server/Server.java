@@ -34,6 +34,16 @@ public class Server {
      * A variable that starts with {@code LDS_} and sets no key stops the start.
      */
     public static void main() {
+        run(configuration().build(), Runtime.getRuntime()::addShutdownHook);
+    }
+
+    /**
+     * The configuration as {@link #main()} reads it, not yet built: of the process's environment and system
+     * properties, unless the builder is given others ({@code withEnvironment}, {@code withSystemProperties}).
+     *
+     * @return the builder of the configuration
+     */
+    static DynamicConfiguration.Builder configuration() {
         // Each name is looked for on the class path and then as a file under the working directory, and the
         // file wins. A later name wins over an earlier one; the environment and the system properties come last.
         DynamicConfiguration.Builder builder = DynamicConfiguration.builder();
@@ -44,13 +54,10 @@ public class Server {
                 "conf_dev/application.properties")) {
             builder.classpath(name).file(Path.of(name));
         }
-        DynamicConfiguration configuration = builder
+        return builder
                 // a variable that names no key, a misspelled one, stops the start: it would be a setting that is not
                 .strictEnvironment(VARIABLE_PREFIX)
-                .systemProperties()
-                .build();
-
-        run(configuration, Runtime.getRuntime()::addShutdownHook);
+                .systemProperties();
     }
 
     /**
