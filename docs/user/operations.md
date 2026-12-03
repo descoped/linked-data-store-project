@@ -623,16 +623,8 @@ Not finished: LDS reads the transaction log back for one thing only, `GET /sourc
 An earlier LDS kept the transaction log in PostgreSQL in three tables that every topic shared: `rawdata_message`,
 `rawdata_content` and `rawdata_metadata`. LDS does not read them, and does not start on a database that has them:
 it tries again until `txlog.rawdata.provider.initialization.max-wait-seconds` is over, and ends with
-`io.descoped.rawdata.api.RawdataException: PostgreSQL schema 'public' holds topics written by 3.1 (...), which this
-version does not read; stop every 3.1 client and start one client with postgres.migrate-3.1=true to move them`.
-
-To move them, stop every LDS that writes the transaction log, and start one LDS with
-`txlog.config.postgres.migrate-3.1=true` (the variable `LDS_TXLOG_CONFIG_POSTGRES_MIGRATE_3_1=true`). At its start
-it renames the three tables to `rawdata_v31_message`, `rawdata_v31_content` and `rawdata_v31_metadata`, copies each
-topic into tables of its own, with its entries in the same order, and then starts as usual. A move that stopped
-part of the way goes on at the next start with the key. Once the move is done, a start needs nothing of it, with the
-key or without it, and the other LDS can be started. The renamed tables are not dropped; drop them by hand when they
-are no longer wanted.
+`io.descoped.rawdata.api.RawdataException: PostgreSQL schema 'public' holds topics written by 3.1 (...)`. Give LDS
+an empty database for its transaction log.
 
 ### The search index
 

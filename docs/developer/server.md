@@ -38,7 +38,7 @@ All paths are under `linked-data-store-server`.
 |---|---|
 | `src/main/java/io/descoped/lds/server/Server.java` | The main class. `main` takes no arguments; it builds the configuration with `configuration(Path)`, the sources under a directory (the working directory), and gives it to `run`, which makes, starts and stops LDS. |
 | `src/main/java/module-info.java` | The module `io.descoped.lds.server`. It requires core, dynamic-configuration, RxJava, SLF4J and Commons Logging. The comment on the last says that the Solr search provider needs it; the POM brings it as `jcl-over-slf4j`. |
-| `src/main/resources/application-server-defaults.properties` | The defaults of the server: 54 keys, read over the 40 keys of core. |
+| `src/main/resources/application-server-defaults.properties` | The defaults of the server: 53 keys, read over the 40 keys of core. |
 | `src/main/resources/logback.xml` | The log format: one line for each event on standard output, level `INFO`. |
 | `schemas/schema.graphql` | The example model: `Person`, `Address`, `Company`, `Text`. |
 | `pom.xml` | The dependencies, and four plugin executions that prepare the image and run its tests. |
@@ -254,7 +254,6 @@ that part, such as [the application](core-application.md) and [search](search.md
 | `txlog.config.postgres.driver.ssl-mode` | empty | none | `PostgresRawdataClientInitializer`: `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`. Empty is the default of the JDBC driver, `prefer`. |
 | `txlog.config.postgres.driver.ssl-root-cert` | empty | none | `PostgresRawdataClientInitializer`: the file of the certificates that sign the server's. Refused with a mode other than `verify-ca` or `verify-full`. |
 | `txlog.config.rawdata.postgres.publish.lock-timeout-ms` | empty | none | `PostgresRawdataClientInitializer`: how long a write to the transaction log waits for the lock of its topic before it fails. Empty: as long as the holder keeps it. |
-| `txlog.config.postgres.migrate-3.1` | `false` | none | `PostgresRawdataClientInitializer`: `true` moves, at start, the topics a client before rawdata 3.2.0 wrote to the tables 3.2.0 reads. Without it the client refuses to start on such a log. |
 | `graphql.search.enabled` | `false` | `false` | `SearchIndexConfigurator`: whether a search index is used. |
 | `search.index.provider` | `solr` | empty | `SearchIndexConfigurator`: read only when search is on. |
 | `search.index.url` | `http://localhost:8983/solr/lds-index` | none | `SolrProvider`: the address of the Solr core. |
@@ -264,7 +263,7 @@ that part, such as [the application](core-application.md) and [search](search.md
 Thirteen keys are in core's file only, and the server takes them as they are: the nine `http.` keys
 (`http.host`, `http.port`, `http.prefix`, `http.request.dump` and the five `http.cors.allow.` keys),
 `namespace.default`, `sagalog.config.cluster.owner`, `sagalog.config.cluster.name` and `saga.commands.enabled`.
-Together the two files have 67 keys.
+Together the two files have 66 keys.
 
 ### Keys that no file has
 

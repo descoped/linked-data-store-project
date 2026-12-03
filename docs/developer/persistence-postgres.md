@@ -483,13 +483,6 @@ a read 2.999 microseconds after the first gives the first
 (`PostgresProviderTest.versionsAMicrosecondApartAreKeptAndReadBack`). A document written with
 `timestamp=2021-06-01T12:00:00+02:00` was stored with the version `2021-06-01 10:00:00` UTC.
 
-Not finished: `init-db.sql` creates the table only when it is missing, and does not change one that is there. A
-`fragment` table made by an earlier LDS has `version timestamp(3) with time zone`, and PostgreSQL rounds the
-microseconds it is given to milliseconds. In a run on such a table, a document written with
-`timestamp=2020-01-01T00:00:00.000600Z` had the version `2020-01-01T00:00:00.001Z`, and a read at
-`2020-01-01T00:00:00.000600Z` answered `404`. `ALTER TABLE fragment ALTER COLUMN version TYPE timestamp(6) with time
-zone` gives the column its microseconds; the versions already in it keep their milliseconds.
-
 An [as-of read](../glossary.md#as-of-read) gives the version with the greatest valid time that is not after the
 time of the read. So a version is valid until the next one, and a time before the first version gives nothing.
 The versions of a document are rows with the same namespace, entity type and id and different `version`.

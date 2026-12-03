@@ -72,18 +72,15 @@ its configuration.
 
 ### Moving up from 3.0.1
 
-- **A transaction log in PostgreSQL** written by 3.0.1 is refused at start: LDS tries for
-  `txlog.rawdata.provider.initialization.max-wait-seconds` (30 seconds in the images) and ends. Stop every LDS that
-  writes it, start one LDS once with `LDS_TXLOG_CONFIG_POSTGRES_MIGRATE_3_1=true`, and then start the others.
-  [Running LDS](user/operations.md#a-transaction-log-written-by-an-earlier-lds) tells what the move does.
-- **Documents in PostgreSQL:** a table made by 3.0.1 keeps versions to the millisecond, and PostgreSQL rounds the
-  time of a new version to it, so a read at the time a version was written can miss it. Run once, in the database of
-  the documents: `ALTER TABLE fragment ALTER COLUMN version TYPE timestamp(6) with time zone`.
+3.0.2 is a fresh starting point: it starts on empty databases, and reads nothing an earlier LDS has written.
+
+- **Start with empty engines:** a new database for the documents in PostgreSQL or Neo4j, for the saga log and for
+  the transaction log, and a new Solr core. A PostgreSQL database of 3.0.1 holds versions to the millisecond and a
+  transaction log that 3.0.2 does not start on; neither is changed or moved.
 - **JSON Schema files:** give each file a `$ref` at its root to the definition of its entity type,
   `"$ref": "#/$defs/Person"` in `Person.json`.
-- **Clients:** a single embedded object and a list of an enum are checked, so a document written before can be
-  refused when it is written again; a deletion in `?timeline` is `"deleted": true`.
-- **Memory and Neo4j** need nothing.
+- **Clients:** a single embedded object and a list of an enum are checked, and a deletion in `?timeline` is
+  `"deleted": true`.
 
 ### Not finished in 3.0.2
 

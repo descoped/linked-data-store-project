@@ -172,7 +172,7 @@ character as _, or that in upper case (LDS_SERVER_PORT for server.port)
 LDS then ends at once with exit code 1. A system property for a key that no file has is passed over without a
 message.
 
-The built-in defaults have the 67 keys of [The keys](#the-keys), so each of them can be set by a variable. The
+The built-in defaults have the 66 keys of [The keys](#the-keys), so each of them can be set by a variable. The
 [saga log](../glossary.md#saga-log) and the [transaction log](../glossary.md#transaction-log) read some more keys,
 listed in [Keys that no file has](#keys-that-no-file-has). Such a key is first written in
 `conf/application.properties`. After that a variable can set it too.
@@ -448,7 +448,7 @@ away.
 
 ## The keys
 
-These are the 67 keys of the built-in defaults, by what they are for. "Default" is the value LDS has when
+These are the 66 keys of the built-in defaults, by what they are for. "Default" is the value LDS has when
 nothing is set. An empty default is written "empty".
 
 ### HTTP
@@ -585,7 +585,6 @@ The warning, with `LDS_SAGA_THREADPOOL_QUEUE_CAPACITY=60`. It is one line of the
 | `txlog.config.postgres.driver.ssl-mode` | empty | The TLS mode of the connections: `disable`, `allow`, `prefer`, `require`, `verify-ca` or `verify-full`, in upper or lower case. Empty is `prefer`. | `verify-full` |
 | `txlog.config.postgres.driver.ssl-root-cert` | empty | The file with the certificates that sign the certificate of PostgreSQL. Only with `verify-ca` or `verify-full`; with another mode LDS does not start. | `/lds/conf/root.crt` |
 | `txlog.config.rawdata.postgres.publish.lock-timeout-ms` | empty | How long a write to the transaction log waits for its topic, in milliseconds, before it fails and writes nothing. Empty: as long as it takes. A number above 0. | `5000` |
-| `txlog.config.postgres.migrate-3.1` | `false` | `true` moves a transaction log in PostgreSQL that an earlier LDS wrote to the tables LDS reads it from. Without it LDS does not start on such a log; see [Operations](operations.md#a-transaction-log-written-by-an-earlier-lds). | `true` |
 
 With `txlog.split.sources=true`, `txlog.default-source=main` and `txlog.rawdata.topic-prefix=lds-`, a write
 with `source=billing` is stored under the topic `lds-billing` and a write that names no source under
@@ -695,7 +694,6 @@ is taken). Either way the connections LDS had opened are closed. The process the
 | The transaction log in PostgreSQL without a password | `java.lang.IllegalArgumentException: Missing configuration 'postgres.driver.password'` |
 | A `txlog.config.postgres.driver.ssl-mode` that is not a mode (`nope`) | `java.lang.IllegalArgumentException: Configuration 'postgres.driver.ssl-mode' must be one of [allow, disable, prefer, require, verify-ca, verify-full]: nope` |
 | A `txlog.config.postgres.driver.ssl-root-cert` without `verify-ca` or `verify-full` | `java.lang.IllegalArgumentException: Configuration 'postgres.driver.ssl-root-cert' needs 'postgres.driver.ssl-mode' verify-ca or verify-full; in mode prefer (the default) it would be ignored` |
-| A `txlog.config.postgres.migrate-3.1` that is not `true` or `false` (`yes`) | `java.lang.IllegalArgumentException: Configuration 'postgres.migrate-3.1' must be true or false: yes` |
 | The saga log in PostgreSQL with a `sagalog.config.cluster.name` that has other characters (`my_cluster`) | `java.lang.IllegalArgumentException: namespace (cluster.name) must match [A-Za-z0-9-]+: 'my_cluster'` |
 | A `postgres.driver.port` that is not a number (`abc`), with the documents in PostgreSQL | `java.lang.IllegalArgumentException: postgres.driver.port is not a number: abc` |
 | A `persistence.fragment.capacity` that is not a whole number above 0 (`0`) | `java.lang.IllegalArgumentException: persistence.fragment.capacity must be above 0, it is 0` |

@@ -541,7 +541,7 @@ stops.
 |---|---|
 | `discard` | The default. Takes every entry and keeps none. In `rawdata-client-api`. |
 | `memory` | Keeps the topics in memory until the client is closed. In `rawdata-client-api`. Used by `ReplayTxLogTest` and `SourceTest`. |
-| `postgres` | The tables `rawdata_topic` (the topics) and `rawdata_probe`, created when missing, and three tables for each topic, `rawdata_<n>_message`, `rawdata_<n>_content` and `rawdata_<n>_metadata`, created when the topic is first written. A log of the shared tables of rawdata 3.1 is refused at start until it is moved (`txlog.config.postgres.migrate-3.1`, see [Running LDS](../user/operations.md#a-transaction-log-written-by-an-earlier-lds)). Needs `txlog.config.postgres.driver.user`, `.password` and `.database`. In `rawdata-client-provider-postgres`. |
+| `postgres` | The tables `rawdata_topic` (the topics) and `rawdata_probe`, created when missing, and three tables for each topic, `rawdata_<n>_message`, `rawdata_<n>_content` and `rawdata_<n>_metadata`, created when the topic is first written. A log of the shared tables of rawdata 3.1 is refused at start (see [Running LDS](../user/operations.md#a-transaction-log-written-by-an-earlier-lds)). Needs `txlog.config.postgres.driver.user`, `.password` and `.database`. In `rawdata-client-provider-postgres`. |
 
 These three are what the server has. A name it does not have ends LDS at once, with exit code 1:
 
@@ -628,7 +628,7 @@ or digit): 'txlog-a b'
 | Part | Value |
 |---|---|
 | id | The `txid` of the saga input, as a UUID. |
-| position | `<entity>/<id>/<version>`, the version as milliseconds since 1970-01-01T00:00Z. For example `contact/utc1/1577833200000`. |
+| position | `<entity>/<id>/<version>`, the version in UTC with six digits after the second, so the positions of a document sort as its versions do. For example `contact/utc1/2019-12-31T23:00:00.000000Z`. |
 | content `data` | The `data` of the saga input in MessagePack. Not there for `DELETE`. |
 | content `meta` | A MessagePack map with `method`, `schema`, `namespace`, `entity`, `id`, `version` and, when the write has them, `source` and `sourceId`. `version` is the text of the saga input. |
 
